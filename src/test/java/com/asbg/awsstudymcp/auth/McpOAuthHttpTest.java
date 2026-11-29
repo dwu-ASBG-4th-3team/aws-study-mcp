@@ -17,6 +17,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -60,6 +61,14 @@ class McpOAuthHttpTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE,
 					"Bearer resource_metadata=\"" + METADATA_URL + "\""));
+	}
+
+	@Test
+	void jwksFailureReturns503WithoutLoginChallenge() throws Exception {
+		when(decoder.decode("unavailable")).thenThrow(new JwtException("JWKS unavailable"));
+		mvc.perform(post("/mcp").header(HttpHeaders.AUTHORIZATION, "Bearer unavailable"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE));
 	}
 
 	@Test

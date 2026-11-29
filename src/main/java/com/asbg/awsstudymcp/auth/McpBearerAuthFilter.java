@@ -40,12 +40,12 @@ public class McpBearerAuthFilter extends OncePerRequestFilter {
 			request.setAttribute(CognitoCurrentUserProvider.USER_ID_ATTRIBUTE, sub);
 		}
 		catch (ApiException e) {
-			if (e.code() != CommonErrorCode.UNAUTHORIZED) {
-				throw e;
+			// 필터 예외는 @RestControllerAdvice를 거치지 않으므로 여기서 상태를 확정한다.
+			response.setStatus(e.code().httpStatus());
+			if (e.code() == CommonErrorCode.UNAUTHORIZED) {
+				response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
+						"Bearer resource_metadata=\"" + metadata.metadataUrl() + "\"");
 			}
-			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-			response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
-					"Bearer resource_metadata=\"" + metadata.metadataUrl() + "\"");
 			return;
 		}
 		chain.doFilter(request, response);
