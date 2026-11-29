@@ -1,5 +1,8 @@
 package com.asbg.awsstudymcp.auth;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -9,6 +12,8 @@ import com.asbg.awsstudymcp.common.CommonErrorCode;
 
 /** Cognito Access Token을 검증하고 검증된 사용자 ID를 반환한다. */
 public class CognitoAccessTokenVerifier {
+
+	private static final Logger log = LoggerFactory.getLogger(CognitoAccessTokenVerifier.class);
 
 	private final JwtDecoder decoder;
 	private final String clientId;
@@ -40,8 +45,12 @@ public class CognitoAccessTokenVerifier {
 			}
 			return sub;
 		}
-		catch (JwtException e) {
+		catch (BadJwtException e) {
 			throw unauthorized();
+		}
+		catch (JwtException e) {
+			log.error("Cognito JWT 검증에 필요한 키를 조회하지 못했습니다.", e);
+			throw new ApiException(CommonErrorCode.AUTH_SERVICE_UNAVAILABLE);
 		}
 	}
 
