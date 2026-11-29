@@ -17,9 +17,9 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest(properties = {
-		"app.auth.cognito.issuer-uri=https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_example",
+		"app.auth.cognito.issuer-uri=https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_7ivw5PWWi",
 		"app.auth.cognito.client-id=app-client",
-		"app.auth.mcp.public-url=https://mcp.example.com/mcp",
+		"app.auth.mcp.public-url=https://d2wpgxbf6jk67.cloudfront.net/mcp",
 		"app.dynamodb.table-name=auth-test",
 		"app.dynamodb.region=ap-northeast-2"
 })
@@ -43,9 +43,9 @@ class McpOAuthIntegrationTest {
 	void metadataRouteIsPublicInProductionProfile() throws Exception {
 		mvc.perform(get(McpOAuthMetadata.PATH))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.resource").value("https://mcp.example.com/mcp"))
+			.andExpect(jsonPath("$.resource").value("https://d2wpgxbf6jk67.cloudfront.net/mcp"))
 			.andExpect(jsonPath("$.authorization_servers[0]")
-					.value("https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_example"));
+					.value("https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_7ivw5PWWi"));
 	}
 
 	@Test
@@ -53,7 +53,7 @@ class McpOAuthIntegrationTest {
 		mvc.perform(post("/mcp"))
 			.andExpect(status().isUnauthorized())
 			.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE,
-					"Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource/mcp\""));
+					"Bearer resource_metadata=\"https://d2wpgxbf6jk67.cloudfront.net/.well-known/oauth-protected-resource/mcp\""));
 	}
 
 }
