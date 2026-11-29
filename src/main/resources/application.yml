@@ -18,6 +18,8 @@ app:
     cognito:
       issuer-uri: ${COGNITO_ISSUER_URI:}
       client-id: ${COGNITO_CLIENT_ID:}
+    mcp:
+      public-url: ${MCP_PUBLIC_URL:}
   dynamodb:
     # 값이 없으면 기동에 실패한다.
     table-name: ${DYNAMODB_TABLE_NAME:}
