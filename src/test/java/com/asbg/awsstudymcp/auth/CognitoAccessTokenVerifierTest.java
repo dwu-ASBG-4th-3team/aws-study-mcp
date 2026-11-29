@@ -14,6 +14,8 @@ import java.util.Date;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 
 import com.asbg.awsstudymcp.common.ApiException;
 import com.asbg.awsstudymcp.common.CommonErrorCode;
@@ -99,6 +101,43 @@ class CognitoAccessTokenVerifierTest {
 		generator.initialize(2048);
 		assertUnauthorized("Bearer " + token(issuer, "access", CLIENT_ID, "user-123",
 				Instant.now().plusSeconds(600), generator.generateKeyPair()));
+	}
+
+	@Test
+	void jwksLookupFailureIsServiceUnavailableInsteadOfUnauthorized() {
+		JwtDecoder unavailable = token -> {
+			throw new JwtException("JWKS request failed");
+		};
+		CognitoAccessTokenVerifier verifier = new CognitoAccessTokenVerifier(unavailable, CLIENT_ID);
+		assertThatThrownBy(() -> verifier.extractSub("Bearer token"))
+			.isInstanceOf(ApiException.class)
+			.satisfies(error -> assertThat(((ApiException) error).code())
+					.isEqualTo(CommonErrorCode.AUTH_SERVICE_UNAVAILABLE));
+	}
+
+	@Test
+	void failingJwksEndpointIsServiceUnavailable() throws Exception {
+		HttpServer failingServer = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		failingServer.createContext("/pool/.well-known/jwks.json", exchange -> {
+			exchange.sendResponseHeaders(503, -1);
+			exchange.close();
+		});
+		failingServer.start();
+		try {
+			String failingIssuer = "http://localhost:" + failingServer.getAddress().getPort() + "/pool";
+			CognitoJwtProperties properties = new CognitoJwtProperties(failingIssuer, CLIENT_ID);
+			CognitoJwtConfig config = new CognitoJwtConfig();
+			CognitoAccessTokenVerifier failingVerifier = config.cognitoAccessTokenVerifier(
+					config.cognitoJwtDecoder(properties), properties);
+			assertThatThrownBy(() -> failingVerifier.extractSub("Bearer " + token(failingIssuer, "access",
+					CLIENT_ID, "user-123", Instant.now().plusSeconds(600), keyPair)))
+				.isInstanceOf(ApiException.class)
+				.satisfies(error -> assertThat(((ApiException) error).code())
+						.isEqualTo(CommonErrorCode.AUTH_SERVICE_UNAVAILABLE));
+		}
+		finally {
+			failingServer.stop(0);
+		}
 	}
 
 	private static String token(String tokenIssuer, String tokenUse, String clientId, String sub,
