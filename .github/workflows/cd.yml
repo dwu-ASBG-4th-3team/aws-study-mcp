@@ -32,6 +32,7 @@ jobs:
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       deploy: ${{ steps.latest.outputs.deploy }}
       sha: ${{ steps.latest.outputs.sha }}
@@ -60,7 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # 배포는 한 번에 하나씩, 진행 중인 배포는 취소하지 않는다.
-    # check에서 걸러진 예전 커밋은 여기까지 오지 않으므로, 대기 중인 최신 배포를 밀어내지 않는다.
+    # 대기 중에 CI를 통과한 새 커밋이 오면 그 배포가 대기 중인 배포를 대체한다.
+    # 새 커밋의 CI가 실패하면 대기 중인 배포(CI를 통과한 가장 최근 커밋)가 그대로 배포된다. 의도한 동작이다.
     concurrency:
       group: cd-dev
       cancel-in-progress: false
