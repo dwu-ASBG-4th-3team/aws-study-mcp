@@ -13,6 +13,8 @@ import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -29,13 +31,15 @@ import com.asbg.awsstudymcp.qa.QaService;
 
 import tools.jackson.databind.json.JsonMapper;
 
-class ApiBearerAuthFilterTest {
+class BearerAuthFilterTest {
 
 	private final JwtDecoder decoder = mock(JwtDecoder.class);
 	private final QaService qaService = mock(QaService.class);
+	private final McpOAuthMetadata metadata = new McpOAuthMetadata("https://mcp.example.com/mcp",
+			new CognitoJwtProperties("https://cognito.example.com/pool", "app-client"));
 	private final MockMvc mvc = MockMvcBuilders
 		.standaloneSetup(new QaController(qaService, new CognitoCurrentUserProvider()), new HealthEndpoint())
-		.addFilters(new ApiBearerAuthFilter(new CognitoAccessTokenVerifier(decoder, "app-client"),
+		.addFilters(new BearerAuthFilter(new CognitoAccessTokenVerifier(decoder, "app-client"), metadata,
 				JsonMapper.builder().build()))
 		.build();
 
@@ -94,6 +98,14 @@ class ApiBearerAuthFilterTest {
 	void healthCheckRemainsPublic() throws Exception {
 		mvc.perform(get("/api/health"))
 			.andExpect(status().isOk());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/x/../api/qa", "/api/health/../qa", "/%61pi/qa", "/api;x=1/qa" })
+	void alternateApiPathsStillRequireToken(String path) throws Exception {
+		mvc.perform(get(path))
+			.andExpect(status().isUnauthorized());
+		verifyNoInteractions(qaService);
 	}
 
 	@RestController

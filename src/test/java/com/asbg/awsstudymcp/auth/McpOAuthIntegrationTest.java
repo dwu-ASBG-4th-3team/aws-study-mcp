@@ -30,16 +30,13 @@ class McpOAuthIntegrationTest {
 	WebApplicationContext context;
 
 	@Autowired
-	McpBearerAuthFilter filter;
-
-	@Autowired
-	ApiBearerAuthFilter apiFilter;
+	BearerAuthFilter filter;
 
 	private MockMvc mvc;
 
 	@BeforeEach
 	void setUp() {
-		mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(filter, apiFilter).build();
+		mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(filter).build();
 	}
 
 	@Test

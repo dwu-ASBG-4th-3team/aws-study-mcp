@@ -13,6 +13,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -22,6 +24,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import tools.jackson.databind.json.JsonMapper;
 
 class McpOAuthHttpTest {
 
@@ -34,7 +38,8 @@ class McpOAuthHttpTest {
 			new CognitoJwtProperties(ISSUER, "app-client"));
 	private final MockMvc mvc = MockMvcBuilders
 		.standaloneSetup(new McpProtectedResourceController(metadata), new McpEndpoint())
-		.addFilters(new McpBearerAuthFilter(new CognitoAccessTokenVerifier(decoder, "app-client"), metadata))
+		.addFilters(new BearerAuthFilter(new CognitoAccessTokenVerifier(decoder, "app-client"), metadata,
+				JsonMapper.builder().build()))
 		.build();
 
 	@Test
@@ -84,6 +89,13 @@ class McpOAuthHttpTest {
 		mvc.perform(post("/mcp").header(HttpHeaders.AUTHORIZATION, "Bearer good"))
 			.andExpect(status().isOk())
 			.andExpect(content().string("user-123"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/mcp;x=1", "/x/../mcp", "/%6dcp", "/mcp/message", "/sse" })
+	void alternateMcpPathsStillRequireToken(String path) throws Exception {
+		mvc.perform(post(path))
+			.andExpect(status().isUnauthorized());
 	}
 
 	@Test
