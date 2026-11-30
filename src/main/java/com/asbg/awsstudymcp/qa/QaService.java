@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
+import com.asbg.awsstudymcp.idempotency.IdempotencyItem;
 import com.asbg.awsstudymcp.qa.dto.res.FeedbackRes;
 import com.asbg.awsstudymcp.qa.dto.res.QaDetailRes;
 import com.asbg.awsstudymcp.qa.dto.res.QaSummary;
@@ -32,6 +34,7 @@ public class QaService {
 	static final int MAX_ANSWER_LENGTH = 20_000;
 	static final int MAX_TAGS = 10;
 	static final int MAX_TAG_LENGTH = 50;
+	static final int MAX_IDEMPOTENCY_KEY_LENGTH = 128;
 	// 서버가 만드는 qaId는 26자다. 너무 긴 값은 DynamoDB 키 한도를 넘기 전에 걸러낸다.
 	private static final int MAX_QA_ID_LENGTH = 100;
 
@@ -49,21 +52,63 @@ public class QaService {
 	}
 
 	public SaveResult save(String userId, String question, String answer, Domain domain, List<String> tags) {
+		return save(userId, question, answer, domain, tags, null);
+	}
+
+	// idempotencyKey가 없으면 호출할 때마다 새 기록을 만든다.
+	// 있으면 유효 기간 안의 같은 요청은 처음 저장한 기록의 결과를 돌려준다.
+	public SaveResult save(String userId, String question, String answer, Domain domain, List<String> tags,
+			String idempotencyKey) {
 		String q = requireText(question, "question", MAX_QUESTION_LENGTH);
 		String a = requireText(answer, "answer", MAX_ANSWER_LENGTH);
 
 		List<String> validTags = validateTags(tags);
+		if (idempotencyKey != null) {
+			requireValidKey(idempotencyKey);
+		}
 
-		QaItem record = QaItem.create(userId, Ulid.next(),
-				domain == null ? Domain.UNCLASSIFIED : domain, Instant.now(clock));
+		Instant now = Instant.now(clock);
+		QaItem record = QaItem.create(userId, Ulid.next(), domain == null ? Domain.UNCLASSIFIED : domain, now);
 		record.setQuestion(q);
 		record.setAnswer(a);
 		record.setTags(validTags);
 		// 이 저장 경로는 MCP save_qa뿐이고 출처 URL을 받지 않는다.
 		record.setSource(Source.EXTERNAL_AI);
 		record.setVerification(Verification.UNVERIFIED);
-		repository.save(record);
-		return new SaveResult(record.getQaId(), record.getEmbeddingStatus(), record.getCreatedAt());
+		if (idempotencyKey == null) {
+			repository.save(record);
+			return SaveResult.from(record);
+		}
+		IdempotencyItem idempotency = IdempotencyItem.forSingle(userId, idempotencyKey, record.getQaId(), now);
+		return repository.saveIfKeyUnused(record, idempotency, now)
+			.map(used -> previousResult(used, record))
+			.orElseGet(() -> SaveResult.from(record));
+	}
+
+	// 이미 처리한 키의 결과. 삭제된 기록은 다시 만들지 않는다.
+	private SaveResult previousResult(IdempotencyItem used, QaItem requested) {
+		if (used.getQaId() == null) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "이 idempotencyKey는 다른 종류의 저장 요청에 이미 사용되었습니다.");
+		}
+		QaItem saved = repository.find(requested.getUserId(), used.getQaId())
+			.orElseThrow(() -> new ApiException(QaErrorCode.IDEMPOTENT_QA_DELETED));
+		// 요청 해시를 저장하지 않으므로 저장된 기록과 비교한다. 비교하는 속성은 저장 후 바뀌지 않는다.
+		boolean same = Objects.equals(saved.getQuestion(), requested.getQuestion())
+				&& Objects.equals(saved.getAnswer(), requested.getAnswer())
+				&& saved.getDomain() == requested.getDomain()
+				&& Objects.equals(saved.getTags(), requested.getTags());
+		if (!same) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "같은 idempotencyKey로 다른 내용을 저장할 수 없습니다.");
+		}
+		return SaveResult.from(saved);
+	}
+
+	private static void requireValidKey(String key) {
+		if (key.isEmpty() || key.length() > MAX_IDEMPOTENCY_KEY_LENGTH
+				|| key.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
+			throw new ApiException(CommonErrorCode.VALIDATION_FAILED,
+					"idempotencyKey는 공백 없이 1~" + MAX_IDEMPOTENCY_KEY_LENGTH + "자여야 합니다.");
+		}
 	}
 
 	public CursorPageRes<QaSummary> list(String userId, Domain domain, Integer limit, String cursor) {
@@ -156,6 +201,11 @@ public class QaService {
 	}
 
 	public record SaveResult(String qaId, EmbeddingStatus embeddingStatus, Instant createdAt) {
+
+		private static SaveResult from(QaItem record) {
+			return new SaveResult(record.getQaId(), record.getEmbeddingStatus(), record.getCreatedAt());
+		}
+
 	}
 
 	public record DeleteResult(String qaId, boolean deleted) {

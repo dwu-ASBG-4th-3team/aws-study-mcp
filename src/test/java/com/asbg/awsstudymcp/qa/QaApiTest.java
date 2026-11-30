@@ -206,6 +206,23 @@ class QaApiTest {
 		assertThat(body.get("result").get("tools").toString()).contains("save_qa", "rate_answer", "delete_qa");
 	}
 
+	// idempotencyKey는 선택이고, userId는 어느 도구도 입력으로 받지 않는다.
+	@Test
+	void mcpToolSchemas() throws Exception {
+		JsonNode tools = call(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+			.accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+			.content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), 200).get("result").get("tools");
+
+		for (JsonNode tool : tools) {
+			JsonNode schema = tool.get("inputSchema");
+			assertThat(schema.get("properties").propertyNames()).doesNotContain("userId");
+			if (tool.get("name").asString().equals("save_qa")) {
+				assertThat(schema.get("properties").propertyNames()).contains("idempotencyKey");
+				assertThat(schema.get("required").toString()).isEqualTo("[\"question\",\"answer\"]");
+			}
+		}
+	}
+
 	@Test
 	void apiDocsDescribeQaApi() throws Exception {
 		JsonNode docs = call(get("/v3/api-docs"), 200);
