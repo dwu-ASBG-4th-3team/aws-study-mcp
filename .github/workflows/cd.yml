@@ -1,7 +1,7 @@
 name: CD
 
 # dev에 머지되어 CI가 성공하면 ECR에 이미지를 올리고 ECS 서비스를 갱신한다.
-# 저장소 변수 CD_ENABLED=true 일 때만 배포한다. 수동 실행은 dev 브랜치에서만 가능하다.
+# 저장소 변수 CD_ENABLED=true 일 때만 배포한다. 수동 실행은 dev 브랜치에서만, CI가 성공한 커밋만 배포한다.
 on:
   workflow_run:
     workflows: [CI]
@@ -11,12 +11,8 @@ on:
 
 permissions:
   contents: read
+  actions: read # check에서 CI 실행 결과를 조회하기 위해 필요
   id-token: write # OIDC로 AWS 역할을 받기 위해 필요
-
-# 배포는 한 번에 하나씩, 진행 중인 배포는 취소하지 않는다
-concurrency:
-  group: cd-dev
-  cancel-in-progress: false
 
 env:
   AWS_REGION: ap-northeast-2
@@ -26,8 +22,9 @@ env:
   CONTAINER_NAME: mcp
 
 jobs:
-  # 배포할 커밋이 지금 dev의 최신 커밋인지 확인한다.
+  # 배포할 커밋이 dev의 최신 커밋이고 CI를 통과했는지 확인한다.
   # 예전 CI 실행을 Re-run해도 이전 버전으로 되돌아가지 않도록, 최신이 아니면 배포를 건너뛴다.
+  # 수동 실행도 CI가 성공한 커밋만 배포한다.
   check:
     if: >-
       vars.CD_ENABLED == 'true' &&
@@ -45,12 +42,16 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           LATEST=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          CI_OK=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          if [ "$SHA" = "$LATEST" ]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ "$SHA" != "$LATEST" ]; then
             echo "::notice::$SHA 는 dev 최신 커밋($LATEST)이 아니라 배포를 건너뜁니다."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
+          elif [ "$CI_OK" = "0" ]; then
+            echo "::notice::$SHA 는 CI 성공 기록이 없어 배포를 건너뜁니다."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
   deploy:
@@ -58,6 +59,11 @@ jobs:
     if: needs.check.outputs.deploy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # 배포는 한 번에 하나씩, 진행 중인 배포는 취소하지 않는다.
+    # check에서 걸러진 예전 커밋은 여기까지 오지 않으므로, 대기 중인 최신 배포를 밀어내지 않는다.
+    concurrency:
+      group: cd-dev
+      cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v4
