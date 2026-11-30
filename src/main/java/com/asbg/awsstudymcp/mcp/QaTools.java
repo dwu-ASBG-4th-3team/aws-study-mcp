@@ -1,6 +1,8 @@
 package com.asbg.awsstudymcp.mcp;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -18,12 +20,15 @@ import com.asbg.awsstudymcp.qa.QaService;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import software.amazon.awssdk.core.exception.SdkException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class QaTools {
 
 	private static final Logger log = LoggerFactory.getLogger(QaTools.class);
+	private static final TypeReference<LinkedHashMap<String, Object>> STRUCTURED_TYPE = new TypeReference<>() {
+	};
 
 	private final QaService qaService;
 	private final CurrentUserProvider currentUser;
@@ -48,7 +53,7 @@ public class QaTools {
 					TECH(클라우드 기술·서비스), BILLING(요금·결제·지원), UNCLASSIFIED(분류 불가). \
 					생략하면 UNCLASSIFIED로 저장된다.""", required = false) Domain domain,
 			@McpToolParam(description = "세부 주제 태그 (예: [\"iam\", \"vpc\"])", required = false) List<String> tags) {
-		return call(() -> qaService.save(currentUser.currentUserId(), question, answer, domain, tags));
+		return call("save_qa", () -> qaService.save(currentUser.currentUserId(), question, answer, domain, tags));
 	}
 
 	@McpTool(name = "rate_answer", description = """
@@ -57,7 +62,7 @@ public class QaTools {
 	public CallToolResult rateAnswer(
 			@McpToolParam(description = "save_qa가 돌려준 qaId") String qaId,
 			@McpToolParam(description = "UNDERSTOOD, CONFUSED, WRONG 중 하나") Rating rating) {
-		return call(() -> {
+		return call("rate_answer", () -> {
 			var rated = qaService.rate(currentUser.currentUserId(), qaId, rating);
 			return new RateAnswerResult(rated.qaId(), rated.latestFeedback());
 		});
@@ -65,26 +70,52 @@ public class QaTools {
 
 	@McpTool(name = "delete_qa", description = "사용자 본인의 Q&A 기록을 삭제한다. 삭제 전에 사용자에게 확인을 받는다.")
 	public CallToolResult deleteQa(@McpToolParam(description = "삭제할 qaId") String qaId) {
-		return call(() -> qaService.delete(currentUser.currentUserId(), qaId));
+		return call("delete_qa", () -> qaService.delete(currentUser.currentUserId(), qaId));
 	}
 
 	// 예외를 그대로 던지면 프레임워크가 오류 메시지를 두 번 붙여서 결과 객체를 직접 만든다.
-	private CallToolResult call(Supplier<?> action) {
+	// structuredContent를 지원하지 않는 클라이언트도 있어 같은 결과를 text에도 JSON으로 넣는다.
+	private CallToolResult call(String tool, Supplier<?> action) {
+		CallToolResult result;
 		try {
-			return CallToolResult.builder().addTextContent(jsonMapper.writeValueAsString(action.get())).build();
+			Map<String, Object> structured = jsonMapper.convertValue(action.get(), STRUCTURED_TYPE);
+			result = CallToolResult.builder()
+				.addTextContent(jsonMapper.writeValueAsString(structured))
+				.structuredContent(structured)
+				.build();
 		}
 		catch (ApiException e) {
-			return error(e);
+			result = error(e);
 		}
 		// AWS 오류 원문에는 계정 ID, 테이블 이름 등이 들어가므로 로그에만 남긴다.
 		catch (SdkException e) {
 			log.error("AWS 호출 실패", e);
-			return error(new ApiException(CommonErrorCode.INTERNAL_ERROR));
+			result = error(new ApiException(CommonErrorCode.INTERNAL_ERROR));
 		}
+		logCall(tool, result);
+		return result;
 	}
 
 	private static CallToolResult error(ApiException e) {
-		return CallToolResult.builder().isError(true).addTextContent(e.toToolMessage()).build();
+		Map<String, Object> structured = new LinkedHashMap<>();
+		structured.put("code", e.code().code());
+		structured.put("message", e.getMessage());
+		return CallToolResult.builder()
+			.isError(true)
+			.addTextContent(e.toToolMessage())
+			.structuredContent(structured)
+			.build();
+	}
+
+	// 질문·답변 원문은 남기지 않고 도구 이름과 결과 코드만 남긴다. requestId는 MDC로 함께 기록된다.
+	private static void logCall(String tool, CallToolResult result) {
+		boolean failed = Boolean.TRUE.equals(result.isError());
+		var event = failed ? log.atWarn() : log.atInfo();
+		event = event.addKeyValue("tool", tool).addKeyValue("isError", failed);
+		if (failed && result.structuredContent() instanceof Map<?, ?> error) {
+			event = event.addKeyValue("errorCode", error.get("code"));
+		}
+		event.log("MCP 도구 호출");
 	}
 
 	record RateAnswerResult(String qaId, Rating rating) {

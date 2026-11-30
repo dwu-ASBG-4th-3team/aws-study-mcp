@@ -4,6 +4,12 @@ app:
   dynamodb:
     table-name: ${DYNAMODB_TABLE_NAME:clf-note-local}
     region: ${AWS_REGION:ap-northeast-2}
+logging:
+  structured:
+    format:
+      console: ""
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %5p [%X{requestId:-}] %logger{36} : %m %kvp%n%wEx"
 # Swagger UI: http://localhost:8080/swagger-ui.html
 springdoc:
   api-docs:

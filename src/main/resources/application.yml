@@ -31,6 +31,12 @@ server:
   port: ${PORT:8080}
   shutdown: graceful
 
+# CloudWatch Logs에서 requestId 등으로 검색할 수 있게 JSON 한 줄로 남긴다. (local은 일반 형식)
+logging:
+  structured:
+    format:
+      console: logstash
+
 # API 문서는 local 프로필에서만 켠다. (application-local.yml)
 springdoc:
   api-docs:
