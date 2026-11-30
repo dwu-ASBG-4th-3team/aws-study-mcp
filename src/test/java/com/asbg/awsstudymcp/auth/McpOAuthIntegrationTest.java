@@ -32,11 +32,14 @@ class McpOAuthIntegrationTest {
 	@Autowired
 	McpBearerAuthFilter filter;
 
+	@Autowired
+	ApiBearerAuthFilter apiFilter;
+
 	private MockMvc mvc;
 
 	@BeforeEach
 	void setUp() {
-		mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(filter).build();
+		mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(filter, apiFilter).build();
 	}
 
 	@Test
@@ -54,6 +57,19 @@ class McpOAuthIntegrationTest {
 			.andExpect(status().isUnauthorized())
 			.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE,
 					"Bearer resource_metadata=\"https://d2wpgxbf6jk67.cloudfront.net/.well-known/oauth-protected-resource/mcp\""));
+	}
+
+	@Test
+	void qaApiChallengesWithoutTokenInProductionProfile() throws Exception {
+		mvc.perform(get("/api/qa"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("COMMON_401"));
+	}
+
+	@Test
+	void healthCheckRemainsPublicInProductionProfile() throws Exception {
+		mvc.perform(get("/api/health"))
+			.andExpect(status().isOk());
 	}
 
 }

@@ -1,0 +1,109 @@
+package com.asbg.awsstudymcp.auth;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.asbg.awsstudymcp.common.pagination.CursorPageRes;
+import com.asbg.awsstudymcp.qa.QaController;
+import com.asbg.awsstudymcp.qa.QaService;
+
+import tools.jackson.databind.json.JsonMapper;
+
+class ApiBearerAuthFilterTest {
+
+	private final JwtDecoder decoder = mock(JwtDecoder.class);
+	private final QaService qaService = mock(QaService.class);
+	private final MockMvc mvc = MockMvcBuilders
+		.standaloneSetup(new QaController(qaService, new CognitoCurrentUserProvider()), new HealthEndpoint())
+		.addFilters(new ApiBearerAuthFilter(new CognitoAccessTokenVerifier(decoder, "app-client"),
+				JsonMapper.builder().build()))
+		.build();
+
+	@Test
+	void validTokenPassesVerifiedSubToQaApi() throws Exception {
+		Jwt jwt = Jwt.withTokenValue("good")
+			.header("alg", "RS256")
+			.claim("sub", "user-123")
+			.claim("token_use", "access")
+			.claim("client_id", "app-client")
+			.expiresAt(Instant.now().plusSeconds(600))
+			.build();
+		when(decoder.decode("good")).thenReturn(jwt);
+		when(qaService.list("user-123", null, null, null)).thenReturn(new CursorPageRes<>(List.of(), null));
+
+		mvc.perform(get("/api/qa").header(HttpHeaders.AUTHORIZATION, "Bearer good"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.isSuccess").value(true))
+			.andExpect(jsonPath("$.result.items").isEmpty());
+		verify(qaService).list("user-123", null, null, null);
+	}
+
+	@Test
+	void invalidTokenReturnsApi401WithoutCallingService() throws Exception {
+		when(decoder.decode("bad")).thenThrow(new BadJwtException("invalid signature"));
+
+		mvc.perform(get("/api/qa").header(HttpHeaders.AUTHORIZATION, "Bearer bad"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
+			.andExpect(jsonPath("$.isSuccess").value(false))
+			.andExpect(jsonPath("$.code").value("COMMON_401"))
+			.andExpect(jsonPath("$.message").value("인증이 필요합니다."));
+		verifyNoInteractions(qaService);
+	}
+
+	@Test
+	void missingTokenReturnsApi401() throws Exception {
+		mvc.perform(get("/api/qa"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(jsonPath("$.code").value("COMMON_401"));
+		verifyNoInteractions(qaService);
+	}
+
+	@Test
+	void jwksFailureReturns503WithoutLoginChallenge() throws Exception {
+		when(decoder.decode("unavailable")).thenThrow(new JwtException("JWKS unavailable"));
+
+		mvc.perform(get("/api/qa").header(HttpHeaders.AUTHORIZATION, "Bearer unavailable"))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(header().doesNotExist(HttpHeaders.WWW_AUTHENTICATE))
+			.andExpect(jsonPath("$.code").value("COMMON_503"));
+		verifyNoInteractions(qaService);
+	}
+
+	@Test
+	void healthCheckRemainsPublic() throws Exception {
+		mvc.perform(get("/api/health"))
+			.andExpect(status().isOk());
+	}
+
+	@RestController
+	static class HealthEndpoint {
+
+		@GetMapping("/api/health")
+		String health() {
+			return "UP";
+		}
+
+	}
+
+}
