@@ -61,17 +61,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # 배포는 한 번에 하나씩, 진행 중인 배포는 취소하지 않는다.
-    # 대기 중에 CI를 통과한 새 커밋이 오면 그 배포가 대기 중인 배포를 대체한다.
-    # 새 커밋의 CI가 실패하면 대기 중인 배포(CI를 통과한 가장 최근 커밋)가 그대로 배포된다. 의도한 동작이다.
+    # GitHub는 대기 중인 배포를 나중에 들어온 배포로 교체하므로, 대기열 순서에 기대지 않고
+    # 잠금을 얻은 뒤 배포할 커밋을 다시 고른다(target 단계).
     concurrency:
       group: cd-dev
       cancel-in-progress: false
 
     steps:
+      # 잠금을 얻은 시점에 CI를 통과한 dev의 가장 최신 커밋을 배포한다.
+      # 대기 중에 다른 배포에 밀려 취소된 커밋이 있어도, 실행되는 배포가 그보다 새로운 정상 커밋을 배포한다.
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED: ${{ needs.check.outputs.sha }}
+        run: |
+          TARGET=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')
+          if [ -z "$TARGET" ]; then
+            echo "::error::CI를 통과한 dev 커밋을 찾지 못했습니다."
+            exit 1
+          fi
+          if [ "$TARGET" != "$CHECKED" ]; then
+            echo "::notice::대기 중에 CI를 통과한 새 커밋이 있어 $CHECKED 대신 $TARGET 을 배포합니다."
+          fi
+          echo "sha=$TARGET" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
           # CI가 검증한 커밋을 그대로 배포한다
-          ref: ${{ needs.check.outputs.sha }}
+          ref: ${{ steps.target.outputs.sha }}
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -84,7 +102,7 @@ jobs:
       - name: Build and push image
         id: image
         env:
-          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.check.outputs.sha }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ steps.target.outputs.sha }}
         run: |
           docker build -t "$IMAGE" .
           docker push "$IMAGE"
