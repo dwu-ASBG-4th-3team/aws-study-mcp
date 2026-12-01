@@ -35,7 +35,7 @@ class QaToolsTest {
 			.when(repository)
 			.save(any());
 
-		CallToolResult result = tools.saveQa("q", "a", null, null);
+		CallToolResult result = tools.saveQa("q", "a", null, null, null);
 
 		assertThat(result.isError()).isTrue();
 		assertThat(result.content()).singleElement()

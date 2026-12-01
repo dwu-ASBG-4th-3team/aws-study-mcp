@@ -39,7 +39,9 @@ public class QaTools {
 			AWS 학습 중 나눈 질문과 답변을 사용자의 학습 노트에 저장한다.
 			AWS 자격증(CLF) 관련 질문에 답한 직후, 사용자가 원하면 호출한다.
 			저장 결과로 qaId를 돌려주며, 이후 rate_answer와 delete_qa에 이 qaId를 쓴다.
-			domain은 가능하면 반드시 분류하고, 어느 영역인지 정말 판단하기 어려울 때만 생략한다.""")
+			domain은 가능하면 반드시 분류하고, 어느 영역인지 정말 판단하기 어려울 때만 생략한다.
+			저장할 때마다 새 UUID를 idempotencyKey로 보낸다. 응답을 받지 못해 같은 저장을 다시 시도할 때만 \
+			같은 키와 같은 내용을 그대로 보낸다.""")
 	public CallToolResult saveQa(
 			@McpToolParam(description = "사용자가 한 질문 원문") String question,
 			@McpToolParam(description = "질문에 대한 답변 원문") String answer,
@@ -47,8 +49,12 @@ public class QaTools {
 					CLF 시험 도메인. CONCEPTS(클라우드 개념), SECURITY(보안·규정 준수), \
 					TECH(클라우드 기술·서비스), BILLING(요금·결제·지원), UNCLASSIFIED(분류 불가). \
 					생략하면 UNCLASSIFIED로 저장된다.""", required = false) Domain domain,
-			@McpToolParam(description = "세부 주제 태그 (예: [\"iam\", \"vpc\"])", required = false) List<String> tags) {
-		return call(() -> qaService.save(currentUser.currentUserId(), question, answer, domain, tags));
+			@McpToolParam(description = "세부 주제 태그 (예: [\"iam\", \"vpc\"])", required = false) List<String> tags,
+			@McpToolParam(description = """
+					중복 저장을 막는 키. 저장 요청마다 새 UUID를 쓴다. 공백 없이 128자 이하, 24시간 동안 유효하다. \
+					생략하면 중복 확인 없이 저장한다.""", required = false) String idempotencyKey) {
+		return call(() -> qaService.save(currentUser.currentUserId(), question, answer, domain, tags,
+				idempotencyKey));
 	}
 
 	@McpTool(name = "rate_answer", description = """
