@@ -19,11 +19,14 @@ import com.asbg.awsstudymcp.common.ApiException;
 import com.asbg.awsstudymcp.common.CommonErrorCode;
 import com.asbg.awsstudymcp.common.Keys;
 import com.asbg.awsstudymcp.common.Timestamps;
+import com.asbg.awsstudymcp.idempotency.IdempotencyItem;
 
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.Expression;
 import software.amazon.awssdk.enhanced.dynamodb.Key;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.enhanced.dynamodb.model.PutItemEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryConditional;
 import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.enhanced.dynamodb.model.ReadBatch;
@@ -41,8 +44,11 @@ public class DynamoDbQaRepository implements QaRepository {
 	private static final int MAX_ATTEMPTS = 3;
 	private static final String CONDITION_FAILED = "ConditionalCheckFailed";
 	private static final String TRANSACTION_CONFLICT = "TransactionConflict";
+	private static final String NONE = "None";
 	private static final TableSchema<FeedbackHistoryItem> HISTORY_SCHEMA = TableSchema
 		.fromBean(FeedbackHistoryItem.class);
+	private static final TableSchema<IdempotencyItem> IDEMPOTENCY_SCHEMA = TableSchema
+		.fromBean(IdempotencyItem.class);
 
 	private final DynamoDbEnhancedClient enhancedClient;
 	private final DynamoDbClient client;
@@ -55,9 +61,94 @@ public class DynamoDbQaRepository implements QaRepository {
 		this.table = table;
 	}
 
+	// version 확장의 조건은 version 속성만 보므로, 키가 같은 항목은 모두 막도록 조건을 더한다.
 	@Override
 	public void save(QaItem record) {
-		table.putItem(record);
+		table.putItem(PutItemEnhancedRequest.builder(QaItem.class)
+			.item(record)
+			.conditionExpression(Expression.builder()
+				.expression("attribute_not_exists(#pk)")
+				.putExpressionName("#pk", Keys.PK)
+				.build())
+			.build());
+	}
+
+	@Override
+	public Optional<IdempotencyItem> saveIfKeyUnused(QaItem record, IdempotencyItem idempotency, Instant now) {
+		String userId = record.getUserId();
+		String key = idempotency.getKey();
+		for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+			Optional<IdempotencyItem> used = findValidKey(userId, key, now);
+			if (used.isPresent()) {
+				return used;
+			}
+			try {
+				writeWithKey(record, idempotency, now);
+				return Optional.empty();
+			}
+			catch (TransactionCanceledException e) {
+				if (!canRetrySave(e)) {
+					throw e;
+				}
+			}
+		}
+		// 마지막 시도에서 같은 키의 다른 요청에 밀렸으면 그 결과를 돌려준다.
+		Optional<IdempotencyItem> used = findValidKey(userId, key, now);
+		if (used.isPresent()) {
+			return used;
+		}
+		throw new ApiException(CommonErrorCode.CONFLICT, "같은 요청을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.");
+	}
+
+	// TTL 삭제는 늦을 수 있어 만료 시각을 직접 확인한다.
+	private Optional<IdempotencyItem> findValidKey(String userId, String key, Instant now) {
+		Map<String, AttributeValue> item = client.getItem(r -> r.tableName(table.tableName())
+			.key(Map.of(Keys.PK, AttributeValue.fromS(Keys.userPk(userId)), Keys.SK,
+					AttributeValue.fromS(Keys.idempotencySk(key))))
+			.consistentRead(true))
+			.item();
+		if (item.isEmpty()) {
+			return Optional.empty();
+		}
+		IdempotencyItem found = IDEMPOTENCY_SCHEMA.mapToItem(item);
+		return found.getExpiresAt() > now.getEpochSecond() ? Optional.of(found) : Optional.empty();
+	}
+
+	private void writeWithKey(QaItem record, IdempotencyItem idempotency, Instant now) {
+		Map<String, AttributeValue> qa = new HashMap<>(table.tableSchema().itemToMap(record, true));
+		// 저수준 쓰기에는 version 확장이 적용되지 않아 최초 값을 직접 넣는다.
+		qa.put("version", AttributeValue.fromN("1"));
+		Put qaPut = Put.builder()
+			.tableName(table.tableName())
+			.item(qa)
+			.conditionExpression("attribute_not_exists(#pk)")
+			.expressionAttributeNames(Map.of("#pk", Keys.PK))
+			.build();
+		// 만료된 레코드는 TTL 삭제 전이라도 덮어쓴다.
+		Put keyPut = Put.builder()
+			.tableName(table.tableName())
+			.item(IDEMPOTENCY_SCHEMA.itemToMap(idempotency, true))
+			.conditionExpression("attribute_not_exists(#pk) OR #expiresAt <= :now")
+			.expressionAttributeNames(Map.of("#pk", Keys.PK, "#expiresAt", "expiresAt"))
+			.expressionAttributeValues(
+					Map.of(":now", AttributeValue.fromN(String.valueOf(now.getEpochSecond()))))
+			.build();
+		client.transactWriteItems(r -> r.transactItems(
+				TransactWriteItem.builder().put(qaPut).build(),
+				TransactWriteItem.builder().put(keyPut).build()));
+	}
+
+	// 멱등성 키 조건 실패와 TransactionConflict만 다시 시도한다. 사유는 요청한 순서(QA, 멱등성 키)대로 온다.
+	private static boolean canRetrySave(TransactionCanceledException e) {
+		List<String> reasons = e.cancellationReasons().stream().map(CancellationReason::code).toList();
+		if (reasons.size() != 2) {
+			return false;
+		}
+		String qa = reasons.get(0);
+		String key = reasons.get(1);
+		boolean qaRetryable = NONE.equals(qa) || TRANSACTION_CONFLICT.equals(qa);
+		boolean keyRetryable = NONE.equals(key) || TRANSACTION_CONFLICT.equals(key) || CONDITION_FAILED.equals(key);
+		return qaRetryable && keyRetryable && !(NONE.equals(qa) && NONE.equals(key));
 	}
 
 	@Override

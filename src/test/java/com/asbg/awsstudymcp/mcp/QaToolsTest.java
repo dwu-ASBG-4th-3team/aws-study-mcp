@@ -36,7 +36,7 @@ class QaToolsTest {
 			.when(repository)
 			.save(any());
 
-		CallToolResult result = tools.saveQa("q", "a", null, null);
+		CallToolResult result = tools.saveQa("q", "a", null, null, null);
 
 		assertThat(result.isError()).isTrue();
 		assertThat(result.content()).singleElement()
@@ -48,7 +48,7 @@ class QaToolsTest {
 
 	@Test
 	void saveQaReturnsStructuredContentMatchingText() {
-		CallToolResult result = tools.saveQa("q", "a", Domain.TECH, List.of("iam"));
+		CallToolResult result = tools.saveQa("q", "a", Domain.TECH, List.of("iam"), null);
 
 		assertThat(result.isError()).isNotEqualTo(Boolean.TRUE);
 		assertThat(result.structuredContent()).isInstanceOfSatisfying(Map.class, structured -> {

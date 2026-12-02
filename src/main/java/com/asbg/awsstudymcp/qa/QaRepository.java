@@ -5,13 +5,18 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import com.asbg.awsstudymcp.idempotency.IdempotencyItem;
 import com.asbg.awsstudymcp.qa.enums.Domain;
 import com.asbg.awsstudymcp.qa.enums.Rating;
 
 public interface QaRepository {
 
-	// 새 기록을 저장한다.
+	// 새 기록을 저장한다. 같은 키의 항목이 이미 있으면 덮어쓰지 않고 실패한다.
 	void save(QaItem record);
+
+	// 새 기록과 멱등성 레코드를 한 번에 저장한다. 저장했으면 빈 값을 돌려준다.
+	// 만료되지 않은 같은 키의 레코드가 있으면 아무것도 저장하지 않고 그 레코드를 돌려준다.
+	Optional<IdempotencyItem> saveIfKeyUnused(QaItem record, IdempotencyItem idempotency, Instant now);
 
 	Optional<QaItem> find(String userId, String qaId);
 
