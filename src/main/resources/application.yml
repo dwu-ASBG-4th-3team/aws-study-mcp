@@ -16,8 +16,10 @@ spring:
 app:
   auth:
     cognito:
-      issuer-uri: ${COGNITO_ISSUER_URI:}
+      issuer-uri: ${COGNITO_ISSUER_URI:https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_7ivw5PWWi}
       client-id: ${COGNITO_CLIENT_ID:}
+    mcp:
+      public-url: ${MCP_PUBLIC_URL:https://d2wpgxbf6jk67.cloudfront.net/mcp}
   dynamodb:
     # 값이 없으면 기동에 실패한다.
     table-name: ${DYNAMODB_TABLE_NAME:}

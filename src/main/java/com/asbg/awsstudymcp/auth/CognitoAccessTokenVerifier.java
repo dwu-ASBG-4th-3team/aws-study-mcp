@@ -23,7 +23,7 @@ public class CognitoAccessTokenVerifier {
 		this.clientId = clientId;
 	}
 
-	/** 요청의 Authorization 헤더 값 전체를 받는다. 실패하면 401 ApiException을 던진다. */
+	/** 요청의 Authorization 헤더 값 전체를 받는다. 토큰 오류는 401, JWKS 장애는 503을 던진다. */
 	public String extractSub(String authorizationHeader) {
 		if (authorizationHeader == null || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
 			throw unauthorized();
