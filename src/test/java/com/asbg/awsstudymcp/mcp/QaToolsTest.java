@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,25 @@ class QaToolsTest {
 		assertThat(result.content()).singleElement()
 			.isInstanceOfSatisfying(TextContent.class,
 					content -> assertThat(content.text()).isEqualTo("[COMMON_500] 서버 오류가 발생했습니다."));
+		assertThat(result.structuredContent())
+			.isEqualTo(Map.of("code", "COMMON_500", "message", "서버 오류가 발생했습니다."));
+	}
+
+	@Test
+	void saveQaReturnsStructuredContentMatchingText() {
+		CallToolResult result = tools.saveQa("q", "a", Domain.TECH, List.of("iam"), null);
+
+		assertThat(result.isError()).isNotEqualTo(Boolean.TRUE);
+		assertThat(result.structuredContent()).isInstanceOfSatisfying(Map.class, structured -> {
+			assertThat(structured).containsOnlyKeys("qaId", "embeddingStatus", "createdAt");
+			assertThat(structured.get("embeddingStatus")).isEqualTo("PENDING");
+			// Instant는 숫자가 아니라 ISO 8601 문자열이어야 한다.
+			assertThat(structured.get("createdAt")).isInstanceOf(String.class);
+		});
+		assertThat(result.content()).singleElement()
+			.isInstanceOfSatisfying(TextContent.class, content -> assertThat(
+					JsonMapper.builder().build().readValue(content.text(), Map.class))
+				.isEqualTo(result.structuredContent()));
 	}
 
 	@Test
@@ -52,6 +72,7 @@ class QaToolsTest {
 		CallToolResult result = tools.rateAnswer("qa-1", Rating.CONFUSED);
 
 		assertText(result, "{\"qaId\":\"qa-1\",\"rating\":\"CONFUSED\"}");
+		assertThat(result.structuredContent()).isEqualTo(Map.of("qaId", "qa-1", "rating", "CONFUSED"));
 	}
 
 	@Test
@@ -60,6 +81,8 @@ class QaToolsTest {
 
 		assertThat(result.isError()).isTrue();
 		assertText(result, "[QA_001] 기록을 찾을 수 없습니다.");
+		assertThat(result.structuredContent())
+			.isEqualTo(Map.of("code", "QA_001", "message", "기록을 찾을 수 없습니다."));
 	}
 
 	private static void assertText(CallToolResult result, String expected) {
