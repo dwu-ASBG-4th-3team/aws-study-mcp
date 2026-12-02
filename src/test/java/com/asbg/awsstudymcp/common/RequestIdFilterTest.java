@@ -9,6 +9,7 @@ import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.HandlerMapping;
 
 import jakarta.servlet.http.HttpServlet;
 
@@ -90,6 +91,31 @@ class RequestIdFilterTest {
 
 		assertThat(MDC.get(RequestIdFilter.MDC_KEY)).isNull();
 		assertThat(MDC.get(RequestIdFilter.CLIENT_MDC_KEY)).isNull();
+	}
+
+	@Test
+	void loggablePathUsesMatchedPatternInsteadOfIds() {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/qa/01JABCDEF");
+		request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/qa/{qaId}");
+
+		assertThat(RequestIdFilter.loggablePath(request, "/api/qa/01JABCDEF")).isEqualTo("/api/qa/{qaId}");
+	}
+
+	@Test
+	void loggablePathTrimsUnmatchedPaths() {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/qa/01JABCDEF/feedback");
+
+		assertThat(RequestIdFilter.loggablePath(request, "/api/qa/01JABCDEF/feedback")).isEqualTo("/api/qa/**");
+		assertThat(RequestIdFilter.loggablePath(request, "/mcp")).isEqualTo("/mcp");
+		assertThat(RequestIdFilter.loggablePath(request, "/api/qa")).isEqualTo("/api/qa");
+	}
+
+	@Test
+	void loggablePathIgnoresStaticResourceCatchAll() {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/nope/abc/def");
+		request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/**");
+
+		assertThat(RequestIdFilter.loggablePath(request, "/nope/abc/def")).isEqualTo("/nope/abc/**");
 	}
 
 	private MockHttpServletResponse run(MockHttpServletRequest request, Seen seen) throws Exception {
