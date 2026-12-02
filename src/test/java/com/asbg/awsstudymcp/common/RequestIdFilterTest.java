@@ -14,43 +14,65 @@ import jakarta.servlet.http.HttpServlet;
 
 class RequestIdFilterTest {
 
+	private static final String UUID_PATTERN = "[0-9a-f-]{36}";
+
 	private final RequestIdFilter filter = new RequestIdFilter();
 
 	@Test
 	void generatesRequestIdWhenHeaderIsMissing() throws Exception {
-		AtomicReference<String> seen = new AtomicReference<>();
+		Seen seen = new Seen();
 		MockHttpServletResponse response = run(new MockHttpServletRequest("POST", "/mcp"), seen);
 
-		assertThat(seen.get()).matches("[0-9a-f-]{36}");
-		assertThat(response.getHeader(RequestIdFilter.HEADER)).isEqualTo(seen.get());
+		assertThat(seen.requestId.get()).matches(UUID_PATTERN);
+		assertThat(seen.clientRequestId.get()).isNull();
+		assertThat(response.getHeader(RequestIdFilter.HEADER)).isEqualTo(seen.requestId.get());
 		assertThat(MDC.get(RequestIdFilter.MDC_KEY)).isNull();
 	}
 
 	@Test
-	void keepsValidIncomingRequestId() throws Exception {
+	void keepsValidIncomingIdAsClientRequestIdOnly() throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/qa");
 		request.addHeader(RequestIdFilter.HEADER, "client-123.abc_def");
-		AtomicReference<String> seen = new AtomicReference<>();
+		Seen seen = new Seen();
 
 		MockHttpServletResponse response = run(request, seen);
 
-		assertThat(seen.get()).isEqualTo("client-123.abc_def");
-		assertThat(response.getHeader(RequestIdFilter.HEADER)).isEqualTo("client-123.abc_def");
+		// 클라이언트 값은 다른 요청과 겹칠 수 있어 requestId로 쓰지 않는다.
+		assertThat(seen.requestId.get()).matches(UUID_PATTERN);
+		assertThat(seen.clientRequestId.get()).isEqualTo("client-123.abc_def");
+		assertThat(response.getHeader(RequestIdFilter.HEADER)).isEqualTo(seen.requestId.get());
+		assertThat(MDC.get(RequestIdFilter.CLIENT_MDC_KEY)).isNull();
 	}
 
 	@Test
-	void replacesUnsafeIncomingRequestId() throws Exception {
+	void sameClientIdStillGetsDistinctRequestIds() throws Exception {
+		Seen first = new Seen();
+		Seen second = new Seen();
+		for (Seen seen : new Seen[] { first, second }) {
+			MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+			request.addHeader(RequestIdFilter.HEADER, "same-id");
+			run(request, seen);
+		}
+
+		assertThat(first.requestId.get()).isNotEqualTo(second.requestId.get());
+	}
+
+	@Test
+	void ignoresUnsafeIncomingRequestId() throws Exception {
 		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/qa");
 		request.addHeader(RequestIdFilter.HEADER, "bad id\n{\"forged\":true}");
-		AtomicReference<String> seen = new AtomicReference<>();
+		Seen seen = new Seen();
 
 		run(request, seen);
 
-		assertThat(seen.get()).matches("[0-9a-f-]{36}");
+		assertThat(seen.requestId.get()).matches(UUID_PATTERN);
+		assertThat(seen.clientRequestId.get()).isNull();
 	}
 
 	@Test
 	void clearsMdcEvenWhenChainFails() {
+		MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+		request.addHeader(RequestIdFilter.HEADER, "client-1");
 		MockFilterChain failing = new MockFilterChain(new HttpServlet() {
 			@Override
 			protected void service(jakarta.servlet.http.HttpServletRequest req,
@@ -60,27 +82,35 @@ class RequestIdFilterTest {
 		});
 
 		try {
-			filter.doFilter(new MockHttpServletRequest("POST", "/mcp"), new MockHttpServletResponse(), failing);
+			filter.doFilter(request, new MockHttpServletResponse(), failing);
 		}
 		catch (Exception expected) {
 			// 예외는 그대로 전파되고 MDC만 정리되면 된다.
 		}
 
 		assertThat(MDC.get(RequestIdFilter.MDC_KEY)).isNull();
+		assertThat(MDC.get(RequestIdFilter.CLIENT_MDC_KEY)).isNull();
 	}
 
-	private MockHttpServletResponse run(MockHttpServletRequest request, AtomicReference<String> seen)
-			throws Exception {
+	private MockHttpServletResponse run(MockHttpServletRequest request, Seen seen) throws Exception {
 		MockHttpServletResponse response = new MockHttpServletResponse();
 		MockFilterChain chain = new MockFilterChain(new HttpServlet() {
 			@Override
 			protected void service(jakarta.servlet.http.HttpServletRequest req,
 					jakarta.servlet.http.HttpServletResponse res) {
-				seen.set(MDC.get(RequestIdFilter.MDC_KEY));
+				seen.requestId.set(MDC.get(RequestIdFilter.MDC_KEY));
+				seen.clientRequestId.set(MDC.get(RequestIdFilter.CLIENT_MDC_KEY));
 			}
 		});
 		filter.doFilter(request, response, chain);
 		return response;
+	}
+
+	private static final class Seen {
+
+		final AtomicReference<String> requestId = new AtomicReference<>();
+		final AtomicReference<String> clientRequestId = new AtomicReference<>();
+
 	}
 
 }
