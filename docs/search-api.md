@@ -139,6 +139,20 @@ SearchQuery.of(question, 3, null, null).excludingSuspectedWrong();
 - ⑤는 검색 결과의 `answerPreview`만으로 부족하면 `qaId`로 `QaRepository.find`를 호출해 전체 답변을 씁니다.
 - 검색이 실패해도(`RATE_LIMITED`, `SEARCH_UNAVAILABLE`) `ask_study`는 참고 기록 없이 답변을 이어가는 것을 권장합니다.
 
+## 10-1. 구현과 설정
+
+- 구현: `search/SemanticSearchService.java` (7절 흐름), `search/S3VectorsSearchClient.java` (QueryVectors), 원문 재조회는 `QaRepository.findAll`(BatchGetItem, 강한 일관성)
+- `GEMINI_API_KEY`가 없어도 서버는 뜨고, 검색 호출 시 `INTERNAL_ERROR`로 응답합니다 (원인은 로그).
+
+| 환경변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `S3_VECTORS_BUCKET` | `clf-qa-vectors-dev` | 벡터 버킷 |
+| `S3_VECTORS_INDEX` | `qa-index-gemini-v1` | 벡터 인덱스 |
+| `SEARCH_MIN_SIMILARITY` | `0` | 최소 유사도. 평가 후 정함 |
+| `AWS_REGION` | - | DynamoDB와 같은 값 사용 |
+
+ECS Task Role에 필요한 권한(②): `s3vectors:QueryVectors`, `s3vectors:GetVectors`(필터를 쓰는 조회에 필요) — 리소스 `arn:aws:s3vectors:ap-northeast-2:<계정>:bucket/clf-qa-vectors-dev/index/qa-index-gemini-v1`
+
 ## 11. 결정 필요 ⚠️
 
 | 항목 | 제안 | 상대 |
