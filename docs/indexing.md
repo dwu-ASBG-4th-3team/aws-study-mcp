@@ -67,7 +67,8 @@ flowchart LR
 3. `EmbeddingProvider.embedDocument(도메인 영어 이름, question)` — QA 1건씩 호출
 4. `PutVectors` (key=`qaId`, 메타데이터는 [search-api.md 9절](search-api.md#9-벡터-메타데이터-인덱스-qa-index-gemini-v1))
 5. DynamoDB 다시 확인. 그 사이 삭제됐으면 → `DeleteVectors` (삭제와 동시에 처리된 경우 대비)
-6. `embeddingStatus=COMPLETED`, `embeddingModel`, `indexedAt` 기록
+6. `embeddingStatus=COMPLETED`, `embeddingModel`, `indexedAt` 기록. 조건은 `attribute_exists(PK) AND version = (1에서 읽은 version)`
+   - 조건이 실패하면(처리 중 QA가 수정·평가·삭제됨) 메시지를 실패로 반환합니다. SQS가 다시 전달하면 1부터 최신 상태로 다시 처리하므로, 이전 내용의 벡터나 오래된 메타데이터가 `COMPLETED`로 남지 않습니다.
 
 도메인 영어 이름: `CONCEPTS`=Cloud Concepts, `SECURITY`=Security and Compliance, `TECH`=Cloud Technology and Services, `BILLING`=Billing, Pricing, and Support, `UNCLASSIFIED`=없음(`none`)
 
@@ -77,7 +78,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 
 1. DynamoDB `GetItem`. 없으면 → `DeleteVectors` 후 종료
 2. `GetVectors`(`returnData=true`)로 기존 벡터 조회
-   - 벡터가 없으면(아직 인덱싱 전) 아무것도 안 하고 종료. 나중에 UPSERT가 그때의 최신 메타데이터로 저장합니다.
+   - 벡터가 없으면(인덱싱 전이거나 UPSERT 발행 실패) UPSERT와 같이 현재 내용으로 임베딩해 저장합니다. 처리 후 활성 QA는 항상 벡터를 가집니다.
    - 벡터의 모델이 현재 모델과 다르면 UPSERT와 같이 다시 임베딩
 3. 같은 벡터 값 + DynamoDB의 현재 `latestFeedback`·`verification`으로 `PutVectors`
 
@@ -155,7 +156,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | 추가 필드 (④) | `embeddingModel`(string), `indexedAt`(timestamp), `embeddingAttempts`(number), `embeddingError`(string, 오류 코드만) |
 | 필드 제외 | 인수인계 초안의 `vectorKey`는 `qaId`와 같아서 두지 않음 |
 | 상태값 | 기존 `EmbeddingStatus`(`PENDING`·`PROCESSING`·`COMPLETED`·`FAILED`) 그대로 사용. 완전 삭제라 `DELETED`는 필요 없음 |
-| Lambda의 쓰기 방식 | 임베딩 필드만 `UpdateItem`(`SET embeddingStatus = ...`) + 조건 `attribute_exists(PK)`. 전체 항목을 다시 저장하지 않음 → 삭제된 QA가 되살아나거나 `latestFeedback`을 덮어쓰지 않음. `version`은 올리지 않음 (사용자 쓰기의 낙관적 락과 충돌 방지) |
+| Lambda의 쓰기 방식 | 임베딩 필드만 `UpdateItem`(`SET embeddingStatus = ...`) + 조건 `attribute_exists(PK) AND version = 처음 읽은 version`. 전체 항목을 다시 저장하지 않음 → 삭제된 QA가 되살아나거나 `latestFeedback`을 덮어쓰지 않음. `version`은 올리지 않음 (사용자 쓰기의 낙관적 락과 충돌 방지) |
 | ③ 확인 사항 | QA 본문 수정 API는 없고(③ 확인), 이해도 평가는 `UpdateItem`으로 필요한 필드만 바꾸므로 Lambda가 쓴 필드를 덮어쓰지 않습니다. 이해도 평가가 바뀌면 `UPDATE_META`를 발행합니다. ⚠️ 본문 수정 기능이 생기면 `putItem` 전체 저장 대신 `UpdateItem`을 쓰고 `UPSERT`를 재발행 |
 
 ## 8. 기존 QA 일괄 인덱싱 (백필)
