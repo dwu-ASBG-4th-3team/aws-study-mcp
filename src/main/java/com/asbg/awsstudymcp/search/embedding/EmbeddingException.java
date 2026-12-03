@@ -8,17 +8,29 @@ public class EmbeddingException extends RuntimeException {
 
 	private final boolean retryable;
 
+	private final boolean rateLimited;
+
 	public EmbeddingException(String message, boolean retryable) {
 		this(message, retryable, null);
 	}
 
 	public EmbeddingException(String message, boolean retryable, Throwable cause) {
+		this(message, retryable, false, cause);
+	}
+
+	public EmbeddingException(String message, boolean retryable, boolean rateLimited, Throwable cause) {
 		super(message, cause);
-		this.retryable = retryable;
+		this.retryable = retryable || rateLimited;
+		this.rateLimited = rateLimited;
 	}
 
 	public boolean isRetryable() {
 		return retryable;
+	}
+
+	/** Gemini 호출 한도(HTTP 429)에 걸렸다. 검색 API는 RATE_LIMITED로 응답한다. */
+	public boolean isRateLimited() {
+		return rateLimited;
 	}
 
 }

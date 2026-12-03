@@ -2,6 +2,7 @@ package com.asbg.awsstudymcp.qa;
 
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -19,6 +20,10 @@ public interface QaRepository {
 	Optional<IdempotencyItem> saveIfKeyUnused(QaItem record, IdempotencyItem idempotency, Instant now);
 
 	Optional<QaItem> find(String userId, String qaId);
+
+	// 한 사용자의 여러 기록을 한 번에 읽는다 (의미 검색 결과 재조회). 없는 qaId는 결과에서 빠지고 순서는 보장하지 않는다.
+	// 최대 100개
+	List<QaItem> findAll(String userId, Collection<String> qaIds);
 
 	// 최신순으로 limit개까지 읽는다. domain이 null이면 전체, after가 null이면 처음부터
 	Page findPage(String userId, Domain domain, Position after, int limit);
