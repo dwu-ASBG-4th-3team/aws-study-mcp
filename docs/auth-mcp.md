@@ -23,7 +23,7 @@ COGNITO_CLIENT_ID=<User Pool 앱 클라이언트 ID>
 WWW-Authenticate: Bearer resource_metadata="https://d2wpgxbf6jk67.cloudfront.net/.well-known/oauth-protected-resource/mcp"
 ```
 
-CloudFront에서 `/.well-known/oauth-protected-resource/mcp`를 백엔드로 전달하고 공개 접근을 허용해야 한다. `/mcp` 요청의 `Authorization` 헤더도 백엔드에 전달해야 한다. 2026-11-29에 공개 메타데이터 경로를 조회한 결과 HTTP 403과 `server: AmazonS3`가 반환되어, 현재 이 경로는 백엔드 메타데이터 응답에 도달하지 못한다.
+CloudFront에서 `/.well-known/oauth-protected-resource/mcp`를 백엔드로 전달하고 공개 접근을 허용해야 한다. `/mcp` 요청의 `Authorization` 헤더도 백엔드에 전달해야 한다. 2026-12-03 조회에는 Spring 형식의 JSON 404 응답이 있었고, 2026-12-04에도 HTTP 404가 반환되었다. 이전의 S3 403과 달리 백엔드로 전달되는 것으로 보이지만, 메타데이터 컨트롤러가 배포되어 200을 반환하는지는 아직 확인되지 않았다. `Authorization` 전달 설정도 유효한 토큰으로 종단 간 검증해야 한다.
 
 Cognito Issuer의 OIDC discovery 문서는 `<COGNITO_ISSUER_URI>/.well-known/openid-configuration`에 있다. 2026-11-29에 공개 문서를 직접 조회해 다음 값을 확인했다.
 
