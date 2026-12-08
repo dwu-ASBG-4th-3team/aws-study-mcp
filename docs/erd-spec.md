@@ -307,8 +307,8 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 | 메시지 ID | `messageId` | String | PK, 필수 | ULID |
 | 사용자 ID | `userId` | String | FK, 필수 | `USER.userId` 직접 참조 |
 | 세션 ID | `sessionId` | String | FK, 필수 | `SESSION.sessionId` 참조 |
-| 질문 | `question` | String | 필수 | 사용자 질문 |
-| 답변 | `answer` | String | 필수 | AI 답변 |
+| 질문 | `question` | String | 필수 | 사용자 질문, 앞뒤 공백 제거 후 최대 2,000자 |
+| 답변 | `answer` | String | 필수 | AI 답변, 앞뒤 공백 제거 후 최대 20,000자 |
 | 참고 기록 수 | `referenceCount` | Number | 필수, 기본값 0 | 답변 생성 시 참고한 과거 기록 개수(생성 당시 기준) |
 | 참고 기록 ID 목록 | `referenceQaIds` | List of String | 선택, 기본값 `[]` | 답변 생성 시 실제 문맥에 포함한 과거 QA ID 목록 |
 | 생성 일시 | `createdAt` | String | 필수 | UTC, ISO 8601 |
