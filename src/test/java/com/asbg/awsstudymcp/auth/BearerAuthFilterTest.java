@@ -108,6 +108,25 @@ class BearerAuthFilterTest {
 		verifyNoInteractions(qaService);
 	}
 
+	// 처리기가 없는 구성이라 404면 인증 필터를 통과한 것이다.
+	@ParameterizedTest
+	@ValueSource(strings = { "/api/swagger-ui.html", "/api/swagger-ui/index.html", "/api/swagger-ui/swagger-ui-bundle.js",
+			"/api/v3/api-docs", "/api/v3/api-docs/swagger-config" })
+	void swaggerPathsArePublic(String path) throws Exception {
+		mvc.perform(get(path))
+			.andExpect(status().isNotFound());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/api/swagger-ui/../qa", "/api/swagger-ui/..", "/api/swagger-ui/..;/qa",
+			"/api/swagger-ui/%2e%2e/qa", "/api/swagger-ui/a/b", "/api/swagger-ui/", "/api/v3/api-docs/other",
+			"/api/swagger-uix" })
+	void pathsAroundSwaggerStillRequireToken(String path) throws Exception {
+		mvc.perform(get(path))
+			.andExpect(status().isUnauthorized());
+		verifyNoInteractions(qaService);
+	}
+
 	@RestController
 	static class HealthEndpoint {
 

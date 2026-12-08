@@ -3,6 +3,7 @@ package com.asbg.awsstudymcp.auth;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
@@ -25,7 +26,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class BearerAuthFilter extends OncePerRequestFilter {
 
 	private static final Set<String> PUBLIC_PATHS = Set.of(McpOAuthMetadata.PATH, "/api/health",
-			"/api/health/liveness", "/api/health/readiness");
+			"/api/health/liveness", "/api/health/readiness", "/api/swagger-ui.html", "/api/v3/api-docs",
+			"/api/v3/api-docs/swagger-config");
+	// Swagger UI의 정적 파일. 파일 이름 한 단계만 허용해 "..", ";", "%"가 든 경로는 인증을 거친다.
+	private static final Pattern SWAGGER_UI_FILE = Pattern.compile("/api/swagger-ui/[\\w-]+(\\.[\\w-]+)*");
 
 	private final CognitoAccessTokenVerifier verifier;
 	private final McpOAuthMetadata metadata;
@@ -41,7 +45,7 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 	protected boolean shouldNotFilter(HttpServletRequest request) {
 		String path = request.getRequestURI().substring(request.getContextPath().length());
 		// 명시한 공개 경로만 제외한다. 변형 URI가 보호 대상에 매핑되더라도 인증을 거친다.
-		return PUBLIC_PATHS.contains(path);
+		return PUBLIC_PATHS.contains(path) || SWAGGER_UI_FILE.matcher(path).matches();
 	}
 
 	@Override

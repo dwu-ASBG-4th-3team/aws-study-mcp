@@ -43,12 +43,15 @@ logging:
     format:
       console: logstash
 
-# API 문서는 local 프로필에서만 켠다. (application-local.yml)
+# API 문서는 로그인 없이 공개한다: /api/swagger-ui.html
+# CloudFront가 백엔드로 넘기는 /api 아래에 둔다. 경로를 바꾸면 BearerAuthFilter의 공개 경로도 함께 바꾼다.
 springdoc:
   api-docs:
-    enabled: false
+    enabled: true
+    path: /api/v3/api-docs
   swagger-ui:
-    enabled: false
+    enabled: true
+    path: /api/swagger-ui.html
   paths-to-match: /api/**
   # 전역 예외 처리의 응답이 모든 API에 임의로 붙지 않게 한다.
   override-with-generic-response: false

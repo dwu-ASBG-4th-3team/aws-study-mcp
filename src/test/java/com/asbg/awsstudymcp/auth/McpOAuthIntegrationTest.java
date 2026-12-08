@@ -64,6 +64,19 @@ class McpOAuthIntegrationTest {
 	}
 
 	@Test
+	void apiDocsArePublicInProductionProfile() throws Exception {
+		mvc.perform(get("/api/v3/api-docs"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.paths['/api/qa']").exists());
+		mvc.perform(get("/api/v3/api-docs/swagger-config"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.url").value("/api/v3/api-docs"));
+		mvc.perform(get("/api/swagger-ui.html"))
+			.andExpect(status().is3xxRedirection())
+			.andExpect(header().string(HttpHeaders.LOCATION, "/api/swagger-ui/index.html"));
+	}
+
+	@Test
 	void healthCheckRemainsPublicInProductionProfile() throws Exception {
 		mvc.perform(get("/api/health"))
 			.andExpect(status().isOk());
