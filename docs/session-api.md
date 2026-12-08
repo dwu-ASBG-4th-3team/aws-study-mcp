@@ -55,6 +55,22 @@ List<MessageItem> context = messageService.findRecent(userId, sessionId);
 MessageItem saved = messageService.save(userId, sessionId, question, answer, referenceQaIds);
 ```
 
+반환 타입 `MessageItem` (`findRecent`는 `List<MessageItem>`)
+
+| getter | 타입 | 설명 |
+|---|---|---|
+| `getMessageId()` | `String` | ULID. 세션 안에서 저장 순서대로 커진다. |
+| `getSessionId()` | `String` | 소속 세션 |
+| `getUserId()` | `String` | 소유 사용자. 응답에 넣지 않는다. |
+| `getQuestion()` | `String` | 앞뒤 공백을 제거해 저장한 질문 |
+| `getAnswer()` | `String` | 앞뒤 공백을 제거해 저장한 답변 |
+| `getReferenceCount()` | `Integer` | 중복 제거한 참고 QA 수 |
+| `getReferenceQaIds()` | `List<String>` | 참고 QA ID. 없으면 빈 목록. 내부 데이터라 응답에 넣지 않는다. |
+| `getCreatedAt()` | `Instant` | 저장 시각. 응답에는 `Timestamps.format(...)`으로 바꿔 넣는다. |
+
+- `getPk()`, `getSk()`는 DynamoDB 키라서 사용하지 않는다.
+- 질문 API 응답을 상세 조회의 메시지와 같은 모양(`messageId`, `question`, `answer`, `referenceCount`, `createdAt`)으로 하려면 `session.dto.res.MessageRes.from(saved)`를 그대로 쓸 수 있다.
+
 `save`
 - `question` 2,000자, `answer` 20,000자 이하(앞뒤 공백 제거 후, `String.length()` 기준). 초과하거나 비어 있으면 400이다. **AI 답변이 20,000자를 넘지 않게 출력 길이를 제한해야 한다.**
 - 사용자 입력 길이는 AI를 호출하기 전에 질문 API에서도 검사하는 것이 좋다.
