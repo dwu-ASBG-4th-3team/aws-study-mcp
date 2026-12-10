@@ -62,13 +62,19 @@ flowchart LR
 3. 발행이 실패해도 `save_qa`는 **성공으로 응답**합니다. 저장은 이미 끝났고, 6-3의 재처리가 PENDING으로 남은 QA를 다시 발행합니다. 실패는 경고 로그로 남깁니다.
 
 **Lambda 처리**
-1. DynamoDB `GetItem`(강한 일관성 읽기). 없으면 → `DeleteVectors` 후 종료 (이미 삭제된 QA)
-2. `embeddingStatus=PROCESSING` 기록
+1. DynamoDB `GetItem`(강한 일관성 읽기). 없으면 → `DeleteVectors` 후 종료 (이미 삭제된 QA). 읽은 `version`을 `:v`로 기억
+2. `embeddingStatus=PROCESSING` 기록 (조건 `attribute_exists(PK) AND version = :v`)
 3. `EmbeddingProvider.embedDocument(도메인 영어 이름, question)` — QA 1건씩 호출
-4. `PutVectors` (key=`qaId`, 메타데이터는 [search-api.md 9절](search-api.md#9-벡터-메타데이터-인덱스-qa-index-gemini-v1))
-5. DynamoDB 다시 확인. 그 사이 삭제됐으면 → `DeleteVectors` (삭제와 동시에 처리된 경우 대비)
-6. `embeddingStatus=COMPLETED`, `embeddingModel`, `indexedAt` 기록. 조건은 `attribute_exists(PK) AND version = (1에서 읽은 version)`
-   - 조건이 실패하면(처리 중 QA가 수정·평가·삭제됨) 메시지를 실패로 반환합니다. SQS가 다시 전달하면 1부터 최신 상태로 다시 처리하므로, 이전 내용의 벡터나 오래된 메타데이터가 `COMPLETED`로 남지 않습니다.
+4. `PutVectors` (key=`qaId`, 메타데이터에 `qaVersion = :v` 포함. [search-api.md 9절](search-api.md#9-벡터-메타데이터-인덱스-qa-index-gemini-v1))
+5. DynamoDB 다시 확인(강한 일관성 읽기)
+   - 삭제됐으면 → `DeleteVectors` 후 종료 (삭제와 동시에 처리된 경우 대비)
+   - `version != :v`면 → 1로 돌아가 최신 상태로 다시 처리 (아래 "version 충돌")
+6. `embeddingStatus=COMPLETED`, `embeddingModel`, `indexedAt`, `indexedVersion = :v` 기록. 조건은 `attribute_exists(PK) AND version = :v`
+   - 조건이 실패하면 1로 돌아가 다시 처리합니다 (아래 "version 충돌").
+
+**version 충돌**: 처리 중 QA가 수정·평가되면 조건이 실패합니다. 이건 오류가 아니므로 메시지를 실패로 반환하지 않고 **같은 실행 안에서** 1부터 다시 처리합니다(최대 3회). 그래서 평가 때문에 SQS 수신 횟수가 늘어 DLQ로 가는 일이 없습니다. 3회 모두 충돌할 때만 실패로 반환합니다. 다시 처리할 때 `question`이 처음과 같으면 3단계 임베딩을 다시 호출하지 않고 앞서 만든 벡터를 재사용해 Lambda 제한시간(30초) 안에 끝냅니다. 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 5단계에서 그 작업이 스스로 최신 내용으로 다시 씁니다.
+
+**현재 완료 판단**: `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료가 아닙니다.
 
 도메인 영어 이름: `CONCEPTS`=Cloud Concepts, `SECURITY`=Security and Compliance, `TECH`=Cloud Technology and Services, `BILLING`=Billing, Pricing, and Support, `UNCLASSIFIED`=없음(`none`)
 
@@ -80,7 +86,8 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 2. `GetVectors`(`returnData=true`)로 기존 벡터 조회
    - 벡터가 없으면(인덱싱 전이거나 UPSERT 발행 실패) UPSERT와 같이 현재 내용으로 임베딩해 저장합니다. 처리 후 활성 QA는 항상 벡터를 가집니다.
    - 벡터의 모델이 현재 모델과 다르면 UPSERT와 같이 다시 임베딩
-3. 같은 벡터 값 + DynamoDB의 현재 `latestFeedback`·`verification`으로 `PutVectors`
+3. 같은 벡터 값 + DynamoDB의 현재 `latestFeedback`·`verification`·`qaVersion`으로 `PutVectors`
+4. UPSERT 5·6단계와 같이 다시 확인하고 `COMPLETED`·`indexedVersion` 기록 (version 충돌도 같은 방식)
 
 이벤트에 피드백 값을 싣지 않고 DynamoDB에서 읽기 때문에, 평가를 빠르게 여러 번 바꿔 이벤트 순서가 뒤집혀도 마지막 값이 남습니다.
 
@@ -101,14 +108,19 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | 재시도 불가 | Gemini 400·401·403, 차원 불일치, 모르는 `schemaVersion`·`op` | 바로 `FAILED` 기록, 메시지는 성공 처리(삭제) |
 
 - 재시도 가능 오류가 3번째 수신(`ApproximateReceiveCount >= 3`)에서도 나면 `FAILED`를 기록하고 실패로 반환 → DLQ로 이동
+- `FAILED` 기록 조건: `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`. 조건이 실패하면 QA를 다시 읽어 원인을 구분합니다.
+  - QA 없음 → 벡터 삭제, 메시지 성공 처리
+  - 같은 버전·같은 모델로 이미 완료됨(중복 작업이 먼저 성공) → 아무것도 바꾸지 않고 성공 처리
+  - 그 외(`version` 불일치 등) → version 충돌과 같이 최신 상태로 다시 처리
+  - 이전 모델로 완료된 QA의 새 모델 백필이 실패하면 `embeddingModel`이 달라 `FAILED`가 기록됩니다.
 - 모르는 `schemaVersion`·`op`는 DynamoDB에 기록할 대상이 불분명하므로 실패로 반환해 DLQ로 보냅니다.
 
 ### 6-2. SQS·Lambda 설정
 
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
-| 큐 | `qa-indexing-dev` (표준 큐) | 처리가 멱등이라 FIFO 불필요 |
-| DLQ | `qa-indexing-dev-dlq`, 보관 14일 | |
+| 큐 | `clfqa-dev-indexing` (표준 큐) | 처리가 멱등이라 FIFO 불필요 |
+| DLQ | `clfqa-dev-indexing-dlq`, 보관 14일 | |
 | `maxReceiveCount` | 3 | |
 | 가시성 제한시간 | 180초 | Lambda 제한시간의 6배 (AWS 권장) |
 | Lambda 제한시간 | 30초 | 임베딩 10초 + S3 Vectors·DynamoDB |
@@ -123,8 +135,9 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | --- | --- |
 | 발행 누락 | `PENDING` 또는 `PROCESSING`이고 `updatedAt`이 10분 이상 지남 |
 | 실패 | `FAILED`이고 `embeddingAttempts < 5` |
+| 메타데이터 반영 누락 | `COMPLETED`이지만 `indexedVersion != version`이고 `updatedAt`이 10분 이상 지남 (평가 후 `UPDATE_META` 발행 실패 등) |
 
-- 재처리할 때마다 `embeddingAttempts`를 1 올립니다. 5번 넘게 실패한 QA는 자동 재처리를 멈추고 알람(CloudWatch) 대상으로 둡니다.
+- 재처리할 때마다 `embeddingAttempts`를 1 올립니다. 5가 되면(`embeddingAttempts >= 5`) 자동 재처리를 멈추고 알람(CloudWatch) 대상으로 둡니다.
 - 대상 찾기: GSI2를 없앴으므로 처음에는 `Scan` + 필터로 찾습니다(G1 데이터 규모에서는 비용 무시 가능). ⚠️ 데이터가 늘면 미완료 QA에만 값을 넣는 sparse GSI로 바꿉니다.
 - DLQ 메시지: 원인을 고친 뒤 SQS 콘솔의 "DLQ 재드라이브"로 원래 큐에 되돌립니다. 6-3 재처리가 어차피 다시 발행하므로 급하지 않습니다.
 
@@ -141,11 +154,18 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | DELETE가 UPSERT보다 먼저 처리 | UPSERT 1단계에서 QA가 없음 → 벡터 삭제, 종료 |
 | UPSERT 처리 중에 QA 삭제 | UPSERT 5단계 재확인에서 삭제 발견 → 벡터 삭제 |
 | UPDATE_META가 DELETE 뒤에 도착 | 1단계에서 QA 없음 → 벡터 삭제, 종료 |
-| 같은 이벤트 중복 전달 | 같은 key로 덮어쓰기·삭제라 결과 동일 |
+| 같은 이벤트 중복 전달 | 같은 key로 덮어쓰기·삭제라 결과 동일. 늦게 끝난 실패는 `FAILED` 조건에서 걸러짐 |
+| UPSERT 처리 중 이해도 평가 | 5·6단계에서 `version` 변경 발견 → 같은 실행에서 다시 처리 |
+| 지연된 이전 버전 작업이 최신 벡터를 덮어씀 | 그 작업의 5단계에서 `version` 차이 발견 → 최신 내용으로 다시 씀. 그 전에 Lambda가 중단되면 7-3 점검이 찾아냄 |
 
-### 7-3. 남은 벡터 정리 (주 1회)
+### 7-3. 벡터 정합성 점검 (하루 1회)
 
-발행 실패 등으로 남은 벡터를 지웁니다. `ListVectors`로 전체 key를 읽고 DynamoDB에 없는 `qaId`는 `DeleteVectors`. 재처리 Lambda에 같이 넣습니다.
+`ListVectors`(`returnMetadata=true`)로 전체 벡터를 읽고 DynamoDB와 비교합니다. 재처리 Lambda에 같이 넣습니다.
+
+- DynamoDB에 없는 `qaId` → `DeleteVectors` (발행 실패 등으로 남은 벡터)
+- 벡터의 `qaVersion` ≠ DynamoDB의 `indexedVersion` → `UPSERT` 재발행 (벡터 저장 후 Lambda가 중단되어 이전 내용 벡터가 남은 경우)
+
+SQS 재전달·DLQ 재드라이브에만 의존하면 복구 시간을 보장할 수 없어서, 이 점검으로 놓친 불일치를 찾아냅니다.
 
 ### 7-4. 임베딩 필드와 DynamoDB 쓰기 방식
 
@@ -153,7 +173,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 
 | 요청 | 내용 |
 | --- | --- |
-| 추가 필드 (④) | `embeddingModel`(string), `indexedAt`(timestamp), `embeddingAttempts`(number), `embeddingError`(string, 오류 코드만) |
+| 추가 필드 (④) | `embeddingModel`(string), `indexedAt`(timestamp), `indexedVersion`(number), `embeddingAttempts`(number), `embeddingError`(string, 오류 코드만) |
 | 필드 제외 | 인수인계 초안의 `vectorKey`는 `qaId`와 같아서 두지 않음 |
 | 상태값 | 기존 `EmbeddingStatus`(`PENDING`·`PROCESSING`·`COMPLETED`·`FAILED`) 그대로 사용. 완전 삭제라 `DELETED`는 필요 없음 |
 | Lambda의 쓰기 방식 | 임베딩 필드만 `UpdateItem`(`SET embeddingStatus = ...`) + 조건 `attribute_exists(PK) AND version = 처음 읽은 version`. 전체 항목을 다시 저장하지 않음 → 삭제된 QA가 되살아나거나 `latestFeedback`을 덮어쓰지 않음. `version`은 올리지 않음 (사용자 쓰기의 낙관적 락과 충돌 방지) |
@@ -164,7 +184,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 G0에서 인덱싱 없이 저장된 QA, 그리고 모델·차원을 바꿀 때 씁니다. **별도 경로를 만들지 않고 같은 큐에 `UPSERT`를 넣습니다.** 처리 속도는 6-2의 최대 동시 실행 수로 제한되어 Gemini 호출 한도를 넘지 않습니다.
 
 1. `Scan` (`SK begins_with "QA#"`) — MESSAGE·SESSION은 제외
-2. 대상: `embeddingStatus != COMPLETED` 또는 `embeddingModel != 현재 모델`
+2. 대상: `embeddingStatus != COMPLETED`, `embeddingModel != 현재 모델` 또는 `indexedVersion != version` (`updatedAt`이 10분 이상 지난 것만)
 3. `SendMessageBatch`(10건씩)로 `UPSERT` 발행
 4. 끝나면 `COMPLETED` 개수와 전체 QA 개수 비교, `FAILED`는 6-3 재처리에 맡김
 
