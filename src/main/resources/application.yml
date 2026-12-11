@@ -32,6 +32,12 @@ app:
       dimension: ${GEMINI_EMBEDDING_DIM:768}
       # 호출 한 번 전체의 제한시간 (예: 10s)
       timeout: ${GEMINI_EMBEDDING_TIMEOUT:10s}
+  search:
+    # 의미 검색 벡터 인덱스 (docs/search-api.md)
+    vector-bucket: ${S3_VECTORS_BUCKET:clf-qa-vectors-dev}
+    vector-index: ${S3_VECTORS_INDEX:qa-index-gemini-v1}
+    # 이 값보다 유사도가 낮은 결과는 버린다. 평가 질문셋으로 정하기 전까지 0(필터 없음)
+    min-similarity: ${SEARCH_MIN_SIMILARITY:0}
 
 server:
   port: ${PORT:8080}
