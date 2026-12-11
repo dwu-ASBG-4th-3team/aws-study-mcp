@@ -105,6 +105,20 @@ class RagAnswerServiceTest {
 		assertEquals(List.of("active"), response.referenceQaIds());
 	}
 
+	@Test
+	void rejectsMissingAuthenticatedUserBeforeReadingAnyQa() {
+		var search = mock(SearchService.class);
+		var repository = mock(QaRepository.class);
+		var generation = mock(GenerationProvider.class);
+		var service = service(search, repository, generation);
+
+		var error = assertThrows(com.asbg.awsstudymcp.common.ApiException.class,
+				() -> service.generate(" ", "질문"));
+
+		assertEquals(com.asbg.awsstudymcp.common.CommonErrorCode.UNAUTHORIZED, error.code());
+		verifyNoInteractions(search, repository, generation);
+	}
+
 	private static SearchHit hit(String id) {
 		return new SearchHit(id, "질문", "preview", Domain.TECH, List.of(), null, Verification.VERIFIED, null);
 	}
