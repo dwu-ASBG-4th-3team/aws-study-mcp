@@ -90,3 +90,27 @@ unrecorded.messages();              // 그 이후 전부, 오래된 순. 비어 
 
 - `lastRecordedMessageId` 갱신은 이 Service에 없다.
 - 갱신할 때 SESSION의 `updatedAt`은 바꾸지 않는다. `updatedAt`은 MESSAGE 저장의 동시성 제어에 쓰이므로, 바꾸게 되면 반드시 이전 값보다 커야 한다.
+
+## 웹 AI 질문 및 기록 저장 연동
+
+아래는 G2 통합 브랜치에서 검증한 요청·응답 초안이다. 경로와 배포 URL은 최종 API 명세에서 확인한다. 요청에는 Cognito 액세스 토큰을 `Authorization: Bearer {accessToken}`으로 전달한다.
+
+| API | HTTP | 요청 본문 | 성공 응답의 `result` |
+| --- | --- | --- | --- |
+| REST-008 웹 AI 질문 | `POST /api/sessions/{sessionId}/messages` | `{"question":"S3는 뭐야?"}` | `{messageId, question, answer, referenceCount, createdAt}` |
+| REST-015 기록으로 저장 | `POST /api/sessions/{sessionId}/records` | `{"idempotencyKey":"<요청별 고유 키>"}` | `{qaIds}` |
+
+성공 응답은 HTTP 200이며 `isSuccess: true`, `code: COMMON_200`과 `result`를 반환한다. 실패 응답에는 `isSuccess: false`, `code`, `message`, `result: null`이 포함된다.
+
+| 조건 | 상태 및 코드 | 웹 처리 |
+| --- | --- | --- |
+| 질문 누락·공백 또는 기록 저장 키 형식 오류 | 400 `COMMON_400` | 오류 안내 후 입력 유지 |
+| 존재하지 않거나 소유권이 없는 세션을 웹 질문에서 조회 | 404 `SESSION_001` | 세션 목록으로 돌아갈 수 있게 안내 |
+| 새로 기록할 대화 없음 | 409 `NO_NEW_MESSAGES` | 저장할 새 대화가 없음을 안내 |
+| Gemini 호출 제한 | 429 `COMMON_429` | 사용량 제한 안내 |
+| 모델 응답 오류 등 | 500 `COMMON_500` | 실패를 표시하고 결과 목록에 추가하지 않음 |
+
+- 웹 질문 응답의 `result`는 세션 상세의 `messages` 항목과 동일한 형식이다. 성공 응답을 받으면 답변을 화면에 표시한다. 답변 대기 중에는 동일 세션에서 추가 질문 제출을 제한한다.
+- 기록 저장 버튼의 활성 여부는 세션 상세의 `hasUnrecordedMessages`를 사용한다. 저장 성공 후 세션 상세를 다시 조회해 버튼 상태를 갱신한다. 같은 저장 요청을 재시도할 때는 기존 멱등성 키를 재사용한다.
+- 브라우저 중지 신호를 서버 저장 전에 전달하는 방식은 연동 과제다. 브라우저에서 대기를 중지한 후에는 필요 시 세션 상세를 새로 조회해 저장 여부를 확인한다.
+- REST-015의 HTTP 응답 형식은 모의 저장 서비스로 검증했다. 실제 복수 QA 트랜잭션과 멱등성은 저장 구현 연결 후 검증한다.
