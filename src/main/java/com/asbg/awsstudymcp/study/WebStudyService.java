@@ -2,6 +2,8 @@ package com.asbg.awsstudymcp.study;
 
 import org.springframework.stereotype.Service;
 
+import com.asbg.awsstudymcp.common.ApiException;
+import com.asbg.awsstudymcp.common.CommonErrorCode;
 import com.asbg.awsstudymcp.message.MessageService;
 import com.asbg.awsstudymcp.session.dto.res.MessageRes;
 
@@ -23,6 +25,9 @@ public class WebStudyService {
 			.map(message -> new RagAnswerService.ConversationTurn(message.getQuestion(), message.getAnswer()))
 			.toList();
 		var answer = rag.generate(authenticatedUserId, normalizedQuestion, recent);
+		if (Thread.currentThread().isInterrupted()) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "답변 요청이 중단되었습니다.");
+		}
 		return MessageRes.from(messages.save(authenticatedUserId, sessionId, normalizedQuestion,
 				answer.answer(), answer.referenceQaIds()));
 	}

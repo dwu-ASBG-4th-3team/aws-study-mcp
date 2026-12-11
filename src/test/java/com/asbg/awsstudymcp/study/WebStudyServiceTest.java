@@ -59,6 +59,26 @@ class WebStudyServiceTest {
 		verifyNoInteractions(rag);
 	}
 
+	@Test
+	void doesNotSaveWhenServerThreadIsInterruptedBeforeStorage() {
+		when(messages.findRecent("user", "session")).thenReturn(List.of());
+		when(rag.generate("user", "질문", List.of())).thenAnswer(call -> {
+			Thread.currentThread().interrupt();
+			return new RagAnswerService.Answer("답변",
+					new RagAnswerService.Classification(Domain.TECH, List.of("s3"), "s3"),
+					List.of(), List.of());
+		});
+
+		try {
+			var error = assertThrows(ApiException.class, () -> service.answer("user", "session", "질문"));
+			assertEquals(CommonErrorCode.CONFLICT, error.code());
+			verify(messages).findRecent("user", "session");
+			verifyNoMoreInteractions(messages);
+		} finally {
+			Thread.interrupted();
+		}
+	}
+
 	private static MessageItem message(String messageId, String question, String answer) {
 		var item = MessageItem.create("user", "session", messageId, Instant.parse("2026-12-03T01:00:00Z"));
 		item.setQuestion(question);
