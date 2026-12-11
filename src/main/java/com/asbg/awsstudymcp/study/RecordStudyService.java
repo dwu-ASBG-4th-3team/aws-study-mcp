@@ -101,7 +101,7 @@ public class RecordStudyService {
 			}
 		}
 
-		var records = summarize(dialogue, references.size());
+		var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
 		return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(),
 				turns.getLast().getMessageId(), records);
 	}

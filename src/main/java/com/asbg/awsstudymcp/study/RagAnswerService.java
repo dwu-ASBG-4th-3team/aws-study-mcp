@@ -67,8 +67,9 @@ public class RagAnswerService {
 		if (Character.isHighSurrogate(query.charAt(query.length() - 1))) {
 			query = query.substring(0, query.length() - 1);
 		}
-		for (var hit : search.search(authenticatedUserId, SearchQuery.of(query, null, null, null)
-				.excludingSuspectedWrong()).results()) {
+		var searchQuery = SearchQuery.of(query, null, null, null).excludingSuspectedWrong();
+		var searchResult = StudyTiming.measure("semantic_search", () -> search.search(authenticatedUserId, searchQuery));
+		for (var hit : searchResult.results()) {
 			if (references.containsKey(hit.qaId())) {
 				continue;
 			}
@@ -84,7 +85,7 @@ public class RagAnswerService {
 				"references", references.values()));
 		JsonNode result;
 		try {
-			result = studyService.generateAnswer(SYSTEM_INSTRUCTION, prompt);
+			result = StudyTiming.measure("answer_generation", () -> studyService.generateAnswer(SYSTEM_INSTRUCTION, prompt));
 		} catch (GenerationException e) {
 			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
 					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
