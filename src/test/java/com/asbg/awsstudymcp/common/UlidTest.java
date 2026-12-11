@@ -44,4 +44,17 @@ class UlidTest {
 		assertThat(generator.next()).isEqualTo("00000000010000000000000000");
 	}
 
+	@Test
+	void afterIsAlwaysGreaterThanPrevious() {
+		Instant now = Instant.parse("2026-11-24T05:55:00Z");
+		String first = Ulid.after(null, now);
+
+		assertThat(Ulid.after(first, now.plusMillis(1))).isGreaterThan(first);
+		assertThat(Ulid.after(first, now)).isGreaterThan(first).hasSize(26);
+		assertThat(Ulid.after(first, now.minusSeconds(3600))).isGreaterThan(first);
+		// 난수부가 가득 차면 시각 부분으로 올림한다.
+		assertThat(Ulid.after("00000000010000ZZZZZZZZZZZZ", Instant.EPOCH)).isEqualTo("00000000010001000000000000");
+		assertThat(Ulid.after("0000000001ZZZZZZZZZZZZZZZZ", Instant.EPOCH)).isEqualTo("00000000020000000000000000");
+	}
+
 }
