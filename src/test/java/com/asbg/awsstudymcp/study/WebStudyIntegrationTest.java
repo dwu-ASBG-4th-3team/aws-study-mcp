@@ -1,0 +1,116 @@
+package com.asbg.awsstudymcp.study;
+
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.convention.TestBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+import com.asbg.awsstudymcp.auth.CurrentUserProvider;
+import com.asbg.awsstudymcp.common.Ulid;
+import com.asbg.awsstudymcp.message.MessageService;
+import com.asbg.awsstudymcp.qa.QaItem;
+import com.asbg.awsstudymcp.qa.QaRepository;
+import com.asbg.awsstudymcp.search.VectorSearchClient;
+import com.asbg.awsstudymcp.search.embedding.EmbeddingProvider;
+import com.asbg.awsstudymcp.session.SessionService;
+import com.asbg.awsstudymcp.support.LocalDynamoDb;
+
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = "app.dynamodb.table-name=web-study-integration-test")
+@ActiveProfiles("local")
+class WebStudyIntegrationTest {
+
+	@TestBean DynamoDbClient dynamoDbClient;
+	@MockitoBean CurrentUserProvider currentUser;
+	@MockitoBean GenerationProvider generation;
+	@MockitoBean EmbeddingProvider embeddings;
+	@MockitoBean VectorSearchClient vectors;
+
+	@Autowired DynamoDbTable<QaItem> table;
+	@Autowired SessionService sessions;
+	@Autowired MessageService messages;
+	@Autowired QaRepository qaRepository;
+	@Autowired WebApplicationContext context;
+
+	private MockMvc mvc;
+	private String userId;
+	private String sessionId;
+
+	static DynamoDbClient dynamoDbClient() {
+		return LocalDynamoDb.client();
+	}
+
+	@BeforeEach
+	void setUp() {
+		if (!dynamoDbClient.listTables().tableNames().contains(table.tableName())) {
+			LocalDynamoDb.createTable(table);
+		}
+		mvc = MockMvcBuilders.webAppContextSetup(context).build();
+		userId = Ulid.next();
+		sessionId = sessions.create(userId).sessionId();
+		when(currentUser.currentUserId()).thenReturn(userId);
+		when(embeddings.embedQuery(anyString())).thenReturn(List.of(0.1f, 0.2f));
+		when(vectors.query(anyList(), anyInt(), any())).thenReturn(List.of());
+	}
+
+	@Test
+	void savesOnlyAMessageAndExposesItToRecordStudy() throws Exception {
+		messages.save(userId, sessionId, "이전 질문", "이전 답변", List.of());
+		when(generation.generate(anyString(), anyString())).thenAnswer(call -> {
+			String prompt = call.getArgument(1);
+			assertTrue(prompt.contains("이전 답변"));
+			return """
+				{"answer":"S3는 객체 스토리지예요.","domain":"TECH","tags":["s3"],
+				 "primaryTag":"s3","sources":[]}
+				""";
+		});
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"question":"S3가 뭐야?"}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.code").value("COMMON_200"))
+			.andExpect(jsonPath("$.result.answer").value("S3는 객체 스토리지예요."))
+			.andExpect(jsonPath("$.result.referenceCount").value(0));
+
+		var unrecorded = messages.findUnrecorded(userId, sessionId);
+		assertNull(unrecorded.lastRecordedMessageId());
+		assertEquals(2, unrecorded.messages().size());
+		assertEquals("S3가 뭐야?", unrecorded.messages().getLast().getQuestion());
+		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@Test
+	void doesNotStoreAMessageWhenGeminiIsRateLimited() throws Exception {
+		when(generation.generate(anyString(), anyString())).thenThrow(new GenerationException(
+				GenerationException.Code.AI_RATE_LIMITED, "test failure"));
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"question":"S3가 뭐야?"}
+					"""))
+			.andExpect(status().isTooManyRequests())
+			.andExpect(jsonPath("$.code").value("COMMON_429"));
+
+		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
+		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+}
