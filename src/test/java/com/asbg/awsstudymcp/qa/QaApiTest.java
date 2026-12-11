@@ -230,7 +230,10 @@ class QaApiTest {
 		assertThat(docs.get("info").get("title").asString()).isEqualTo("AWS Study MCP API");
 
 		assertThat(docs.get("paths").propertyNames()).containsExactlyInAnyOrder("/api/qa", "/api/qa/{qaId}",
-				"/api/qa/{qaId}/feedback", "/api/sessions", "/api/sessions/{sessionId}");
+				"/api/qa/{qaId}/feedback", "/api/sessions", "/api/sessions/{sessionId}",
+				"/api/sessions/{sessionId}/messages", "/api/sessions/{sessionId}/records");
+		assertThat(docs.get("paths").get("/api/sessions/{sessionId}/messages").has("post")).isTrue();
+		assertThat(docs.get("paths").get("/api/sessions/{sessionId}/records").has("post")).isTrue();
 		JsonNode response = docs.get("components").get("schemas").get("BaseResponseCursorPageResQaSummary");
 		assertThat(response.get("properties").propertyNames()).containsExactlyInAnyOrder("isSuccess", "code",
 				"message", "result");
