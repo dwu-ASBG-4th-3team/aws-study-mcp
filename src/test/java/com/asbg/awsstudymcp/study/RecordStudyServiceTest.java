@@ -76,6 +76,42 @@ class RecordStudyServiceTest {
 		verifyNoInteractions(messages, generation);
 	}
 
+	@Test
+	void rejectsOverlongSummaryInputBeforeCallingGemini() {
+		var longMessage = message("last", List.of());
+		longMessage.setAnswer("가".repeat(RecordStudyService.MAX_INPUT_LENGTH));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(longMessage)));
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("Batch must not be created.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+		assertEquals("COMMON_400", error.code().code());
+		verifyNoInteractions(generation);
+	}
+
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {
+		"not json",
+		"{\"records\":[]}",
+		"{\"records\":[{},{},{},{},{},{}]}",
+		"{\"records\":[{\"question\":\"질문\",\"answer\":\" \"}]}"
+	})
+	void rejectsInvalidModelOutputBeforePassingBatchToStorage(String modelResponse) {
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(message("last", List.of()))));
+		when(generation.generate(anyString(), anyString())).thenReturn(modelResponse);
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("Invalid batch must not reach storage.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+		assertEquals("COMMON_500", error.code().code());
+	}
+
 	private RecordStudyService service(RecordedStudyPersistence persistence) {
 		var beans = new StaticListableBeanFactory(Map.of("persistence", persistence));
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));

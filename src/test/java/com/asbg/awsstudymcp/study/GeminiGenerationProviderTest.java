@@ -62,6 +62,23 @@ class GeminiGenerationProviderTest {
         server.verify();
     }
 
+    @Test
+    void mapsReadTimeoutWithoutRetryingGeneration() {
+        var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var provider = new GeminiGenerationProvider(builder.build(), "test-key", "gemini-3.5-flash-lite");
+        String modelUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite";
+        server.expect(requestTo(modelUrl + ":countTokens"))
+                .andRespond(withSuccess("{\"totalTokens\": 20}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(modelUrl + ":generateContent"))
+                .andRespond(request -> { throw new java.net.SocketTimeoutException("test timeout"); });
+
+        var error = assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+
+        assertEquals(GenerationException.Code.AI_GENERATION_FAILED, error.getCode());
+        server.verify();
+    }
+
     private void verifyErrorMapping(
             HttpStatus status, GenerationException.Code expectedCode) {
         var builder = RestClient.builder()

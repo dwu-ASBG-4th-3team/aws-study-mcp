@@ -99,6 +99,23 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
+	void invalidModelResponseDoesNotChangeSessionOrStoreData() throws Exception {
+		var previous = sessions.get(userId, sessionId, null, null);
+		when(generation.generate(anyString(), anyString())).thenReturn("{\"answer\":\" \"}");
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"question":"S3가 뭐야?"}
+					"""))
+			.andExpect(status().isInternalServerError())
+			.andExpect(jsonPath("$.code").value("COMMON_500"));
+
+		assertEquals(previous, sessions.get(userId, sessionId, null, null));
+		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
+		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@Test
 	void doesNotStoreAMessageWhenGeminiIsRateLimited() throws Exception {
 		when(generation.generate(anyString(), anyString())).thenThrow(new GenerationException(
 				GenerationException.Code.AI_RATE_LIMITED, "test failure"));
