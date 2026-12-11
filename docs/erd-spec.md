@@ -166,7 +166,12 @@ QA는 세션 대화와 분리된 학습 기록이며, `sessionId`는 기록이 �
 | 참고 기록 수 | `referenceCount` | Number | 필수, 기본값 0 | 답변 생성 시 참고한 과거 학습 기록 개수. 생성 당시 기준 |
 | 최신 피드백 | `latestFeedback` | String | 선택 | 가장 최근 이해도 평가 |
 | 임베딩 상태 | `embeddingStatus` | String | 필수 | 기본값 `PENDING` |
-| 버전 | `version` | Number | 필수 | 낙관적 락 및 이벤트 순서 관리. 최초 저장 시 1, 수정할 때마다 1 증가 |
+| 임베딩 모델 | `embeddingModel` | String | 선택 | 인덱싱에 사용한 모델 ID (예: `gemini-embedding-2`). 인덱싱 완료 시 기록 |
+| 인덱싱 일시 | `indexedAt` | String | 선택 | 벡터 저장 완료 시각. UTC, ISO 8601 |
+| 인덱싱 버전 | `indexedVersion` | Number | 선택 | 현재 벡터가 반영한 QA `version`. `COMPLETED` 기록 시 함께 기록. `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`일 때만 현재 내용으로 인덱싱이 끝난 것으로 본다 |
+| 임베딩 시도 횟수 | `embeddingAttempts` | Number | 선택 | 재처리 발행 시 1 증가. 5회가 되면(`embeddingAttempts >= 5`) 자동 재처리 중단 |
+| 임베딩 오류 | `embeddingError` | String | 선택 | 마지막 실패의 오류 코드만 저장(메시지 본문·원문 미저장) |
+| 버전 | `version` | Number | 필수 | 낙관적 락 및 변경 감지. 최초 저장 시 1, 사용자 수정·피드백 갱신 때마다 1 증가. 인덱싱 Lambda의 임베딩 속성 갱신은 제외(증가시키지 않음) |
 | 생성 일시 | `createdAt` | String | 필수 | UTC, ISO 8601 |
 | 수정 일시 | `updatedAt` | String | 필수 | UTC, ISO 8601 |
 | GSI1 파티션 키 | `GSI1PK` | String | 필수 | `USER#{sub}#DOM#{domain}` |
@@ -195,6 +200,7 @@ QA는 세션 대화와 분리된 학습 기록이며, `sessionId`는 기록이 �
 - 대표 태그는 소문자 변환 및 공백 정규화 후 저장한다.
 - 최초 저장 시 `embeddingStatus`는 `PENDING`으로 설정한다.
 - G1 인덱싱 기능 도입 후 기존 활성 QA 중 `PENDING` 항목을 일괄 인덱싱한다.
+- 백필 대상은 `embeddingStatus != COMPLETED`, `embeddingModel != 현재 모델` 또는 `indexedVersion != version`인 QA다(처리 중인 항목을 피하려고 `updatedAt`이 10분 이상 지난 것만). 임베딩 모델을 바꿀 때는 새 벡터 인덱스에 백필한다.
 - 최신 피드백은 QA에 덮어쓰고, 변경 이력은 FEEDBACK_HISTORY에 저장한다.
 - `USER` 출처 또는 출처 URL의 호스트가 `docs.aws.amazon.com`인 경우 기존 정책에 따라 `VERIFIED`로 분류한다.
 - 그 외에는 `UNVERIFIED`로 분류한다.
@@ -287,11 +293,15 @@ QA는 세션 대화와 분리된 학습 기록이며, `sessionId`는 기록이 �
 - G0에서는 QA를 `PENDING` 상태로 저장한다.
 - G1부터 QA 저장 성공 이후 SQS를 통해 인덱싱 요청을 발행한다.
 - MESSAGE는 벡터 인덱싱 대상이 아니다.
-- 인덱싱 메시지에는 사용자 ID, Q&A ID, `version`, 이벤트 유형 등 인덱싱에 필요한 식별 정보를 포함한다.
+- 인덱싱 메시지에는 사용자 ID, Q&A ID, 이벤트 유형 등 인덱싱에 필요한 식별 정보를 포함한다. 질문·답변 원문은 포함하지 않는다.
+- 이벤트 유형은 `UPSERT`(저장·본문 수정), `UPDATE_META`(피드백·도메인 등 메타데이터 변경), `DELETE`(삭제)로 구분한다.
+- Lambda는 임베딩 관련 속성(`embeddingStatus`, `embeddingModel`, `indexedAt`, `indexedVersion`, `embeddingAttempts`, `embeddingError`)만 `UpdateItem`으로 갱신하며, 조건 `attribute_exists(PK) AND version = :처음_읽은_version`을 적용한다. 항목 전체를 다시 저장하지 않고 `version`도 증가시키지 않는다.
+- 조건부 갱신이 `version` 불일치로 실패하면(처리 중 QA가 수정·평가됨) 같은 실행 안에서 최신 QA를 다시 읽어 처음부터 다시 처리한다(최대 3회). 이 충돌은 오류가 아니므로 메시지를 실패로 반환하지 않아 SQS 수신 횟수를 쓰지 않는다. QA가 없으면 벡터를 삭제하고 종료한다. 따라서 이전 버전 작업이 최신 버전의 상태를 `COMPLETED`로 덮어쓰지 않는다.
+- `UPDATE_META` 처리 시 활성 QA의 벡터가 없으면(인덱싱 전이거나 `UPSERT` 발행 실패) 현재 내용으로 임베딩해 벡터를 생성한다. 처리 후 활성 QA는 항상 벡터를 가진다.
 - Lambda는 DynamoDB에서 대상 QA의 존재 여부, 원문 및 현재 버전을 확인한 후 임베딩을 생성한다.
 - 벡터 저장 성공 이후 유효한 QA의 `embeddingStatus`를 `COMPLETED`로 갱신한다.
 - 일시적 인덱싱 실패는 재시도 정책에 따라 처리한다.
-- 최종 인덱싱 실패 시 유효한 QA의 `embeddingStatus`를 `FAILED`로 갱신한다.
+- 최종 인덱싱 실패 시 유효한 QA의 `embeddingStatus`를 `FAILED`로 갱신한다. 같은 버전·같은 모델로 이미 완료된 QA만 `FAILED`로 바꾸지 않으며, 갱신 조건과 조건 실패 시 처리는 4.3을 따른다.
 - 실패한 인덱싱 요청을 재처리하는 경우 현재 QA의 존재 여부 및 버전을 다시 검증한다.
 - 임베딩 모델 또는 제공자가 변경되더라도 QA 데이터 모델 및 인덱싱 상태 정의는 유지한다.
 - 동일 벡터 인덱스에서는 동일한 임베딩 모델 및 출력 차원을 사용한다.
@@ -576,24 +586,39 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 | --- | --- |
 | `qaId` | 인덱싱 및 삭제 대상 QA 식별 |
 | `userId` | 사용자별 데이터 접근 범위 식별 |
-| `version` | 데이터 변경 및 오래된 인덱싱 이벤트 검증 |
+| `version` | Lambda 처리 중 QA 변경 여부 확인(조건부 상태 갱신) |
+| `indexedVersion` | 현재 벡터가 반영한 `version`. 이전 버전·이전 모델의 `COMPLETED`와 현재 완료를 구분 |
 | `embeddingStatus` | 벡터 인덱싱 처리 상태 관리 |
+| `embeddingModel`, `indexedAt` | 인덱싱 완료 모델·시각 기록, 모델 변경 시 백필 대상 판별 |
+| `embeddingAttempts`, `embeddingError` | 실패 재처리 횟수 제한 및 실패 원인 기록 |
 
 **처리 기준**
 
-- SQS 인덱싱 메시지에는 `userId`, `qaId`, `version` 및 이벤트 유형을 포함한다.
-- Lambda는 INDEX 메시지를 처리하기 전 DynamoDB에서 대상 QA의 현재 상태를 조회한다.
+- SQS 인덱싱 메시지에는 `userId`, `qaId` 및 이벤트 유형(`UPSERT`·`UPDATE_META`·`DELETE`)을 포함한다.
+- 메시지에는 `version`을 넣지 않는다. Lambda는 메시지 내용이 아니라 처리 시점의 DynamoDB 최신 상태를 기준으로 벡터를 맞춘다(indexing.md 방식). 따라서 메시지 순서가 바뀌거나 중복되어도 결과가 같다.
+- Lambda는 `UPSERT`·`UPDATE_META` 메시지를 처리하기 전 DynamoDB에서 대상 QA의 현재 상태를 조회한다.
 - 대상 QA가 존재하지 않는 경우 임베딩 생성 및 벡터 저장을 수행하지 않는다.
-- 메시지의 버전이 현재 QA 버전과 일치하지 않는 경우 오래된 인덱싱 요청으로 처리한다.
-- 임베딩 생성 이후 벡터 저장 전 QA의 존재 여부 및 버전을 다시 확인한다.
-- 벡터 저장 이후 인덱싱 상태를 갱신할 때 조건부 쓰기를 적용한다.
-- 벡터 저장 과정에서 QA가 삭제되거나 버전이 변경된 경우 해당 작업의 벡터를 유효한 검색 데이터로 처리하지 않는다.
-- 벡터 저장 직후 QA 상태를 재검증하고, 이미 삭제된 QA의 벡터가 생성된 경우 해당 벡터를 제거한다.
+- Lambda는 처음 읽은 QA의 `version`(이하 `:v`)을 기억하고, 인덱싱 상태를 갱신할 때 `attribute_exists(PK) AND version = :v`를 조건으로 건다.
+- `version` 충돌은 오류 재시도와 구분한다. 조건이 `version` 불일치로 실패하면 같은 실행 안에서 QA를 다시 읽어 처음부터 다시 처리한다(최대 3회). 메시지를 실패로 반환하지 않으므로, 처리 중 이해도 평가가 들어와도 SQS 수신 횟수가 늘지 않고 DLQ로 가지 않는다. 3회 모두 충돌할 때만 실패로 반환한다.
+- 완료를 기록할 때는 `COMPLETED`와 함께 `embeddingModel = 현재 모델`, `indexedAt`, `indexedVersion = :v`를 기록한다. 현재 내용으로 완료되었는지는 `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`로 판단한다. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료로 보지 않는다.
+- 최종 실패로 `FAILED`를 기록할 때는 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`를 조건으로 건다. 조건이 실패하면 QA를 다시 읽어 원인을 구분한다.
+  - QA 없음: 벡터를 삭제하고 메시지를 성공으로 처리한다.
+  - 같은 버전·같은 모델로 이미 완료됨(중복 작업이 먼저 성공): 아무것도 바꾸지 않고 메시지를 성공으로 처리한다.
+  - 그 외(`version` 불일치 등): 위 충돌 규칙대로 최신 상태로 다시 처리한다. 다시 처리해도 최종 실패하면 새 `version` 기준으로 `FAILED`를 기록한다.
+  - 이전 모델로 완료된 QA를 새 모델로 백필하다 실패하면 `embeddingModel`이 달라 조건을 통과하므로 `FAILED`가 기록된다.
+- 임베딩 생성 이후 벡터 저장 전 QA의 존재 여부를 다시 확인한다.
+- 벡터를 저장할 때 메타데이터에 `qaVersion = :v`를 함께 저장한다(search-api.md 9절).
+- 벡터 저장(`PutVectors`) 직후 QA를 강한 일관성 읽기로 다시 조회한다.
+  - QA가 삭제되었으면 방금 저장한 벡터를 삭제하고 종료한다.
+  - `version`이 `:v`와 다르면 상태를 갱신하지 않고, 같은 실행 안에서 최신 원문으로 다시 처리해 같은 `qaId` 벡터를 덮어쓴다(충돌 규칙과 같음). 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 그 작업이 이 단계에서 스스로 복구한다.
+  - `version`이 `:v`와 같을 때만 조건부 쓰기로 `COMPLETED`를 기록한다.
+- 벡터 저장 후 재조회 전에 Lambda가 중단되면 복구는 SQS 재전달과 DLQ 재드라이브에 달려 있어 복구 시간의 상한을 보장하지 않는다. 이 경우를 놓치지 않도록 주기 정합성 점검에서 `ListVectors`(메타데이터 포함)로 벡터의 `qaVersion`과 DynamoDB의 `indexedVersion`을 비교하고, 다르면 `UPSERT`를 다시 발행한다(indexing.md 7-3).
+- 복구 전까지는 벡터가 이전 본문 기준일 수 있다. 이 동안에도 검색 결과의 본문·메타데이터는 DynamoDB 최신 원문으로 반환하며, 순위만 이전 벡터 기준일 수 있다.
 - DELETE 메시지 처리 시 메시지의 사용자 ID 범위에서 QA 항목이 없는 것을 확인한 후 해당 벡터를 삭제한다.
-- 동일한 INDEX·DELETE 메시지가 중복 수신되어도 데이터 정합성이 유지되어야 한다.
+- 동일한 `UPSERT`·`UPDATE_META`·`DELETE` 메시지가 중복 수신되어도 데이터 정합성이 유지되어야 한다.
 - S3 Vectors의 벡터 키는 `qaId`를 사용하며, 같은 키로 재저장하면 덮어쓴다.
 - 벡터 삭제 실패 시 재시도 및 실패 복구 정책에 따라 처리한다.
-- DLQ 메시지 재처리 시에도 대상 QA의 현재 존재 여부와 버전을 확인한다(DELETE 메시지는 존재 여부만 확인).
+- DLQ 메시지 재처리 시에도 대상 QA의 현재 존재 여부와 최신 상태를 기준으로 처리한다(DELETE 메시지는 존재 여부만 확인).
 - S3 Vectors의 검색 결과는 DynamoDB 원문 재조회 및 존재 여부·사용자 소유권 검증을 거친 후 반환한다.
 - 삭제된 QA의 벡터가 일시적으로 남아 있더라도 사용자에게 검색 결과로 반환하지 않는다.
 - `WRONG`으로 평가된 QA는 비슷한 과거 질문 목록에는 표시할 수 있으나, AI 답변 생성 참고 자료에서는 제외한다.
