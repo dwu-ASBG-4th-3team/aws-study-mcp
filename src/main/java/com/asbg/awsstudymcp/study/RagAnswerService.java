@@ -56,6 +56,9 @@ public class RagAnswerService {
 	}
 
 	public Answer generate(String authenticatedUserId, String question, List<ConversationTurn> recentMessages) {
+		if (authenticatedUserId == null || authenticatedUserId.isBlank()) {
+			throw new ApiException(CommonErrorCode.UNAUTHORIZED);
+		}
 		question = new AskStudyService.Request(question).question();
 		SearchService search = searchServices.getIfAvailable();
 		if (search == null) {
