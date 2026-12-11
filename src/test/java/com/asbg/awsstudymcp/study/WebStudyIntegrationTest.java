@@ -44,6 +44,7 @@ class WebStudyIntegrationTest {
 	@MockitoBean EmbeddingProvider embeddings;
 	@MockitoBean VectorSearchClient vectors;
 	@MockitoBean AskStudyPersistence qaStorage;
+	@MockitoBean RecordedStudyPersistence recordStorage;
 	@Autowired StudyTools studyTools;
 
 	@Autowired DynamoDbTable<QaItem> table;
@@ -99,6 +100,51 @@ class WebStudyIntegrationTest {
 		assertEquals(2, unrecorded.messages().size());
 		assertEquals("S3가 뭐야?", unrecorded.messages().getLast().getQuestion());
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@Test
+	void recordEndpointReturnsCreatedQaIdsInCommonResponse() throws Exception {
+		messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of());
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[{"question":"S3란?","answer":"객체 스토리지","domain":"TECH",
+			 "tags":["s3"],"primaryTag":"s3"}]}
+			""");
+		when(recordStorage.save(eq(userId), eq(sessionId), eq("record-retry-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<RecordedStudyPersistence.Batch> prepare = call.getArgument(3);
+				assertEquals(1, prepare.get().records().size());
+				return List.of("saved-qa");
+			});
+
+		mvc.perform(post("/api/sessions/{sessionId}/records", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"idempotencyKey":"record-retry-key"}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.isSuccess").value(true))
+			.andExpect(jsonPath("$.code").value("COMMON_200"))
+			.andExpect(jsonPath("$.result.qaIds[0]").value("saved-qa"));
+	}
+
+	@Test
+	void recordEndpointReturnsDistinctErrorWhenThereAreNoNewMessages() throws Exception {
+		when(recordStorage.save(eq(userId), eq(sessionId), eq("empty-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<RecordedStudyPersistence.Batch> prepare = call.getArgument(3);
+				prepare.get();
+				throw new AssertionError("빈 세션에서 저장 요청을 만들면 안 됩니다.");
+			});
+
+		mvc.perform(post("/api/sessions/{sessionId}/records", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"idempotencyKey":"empty-key"}
+					"""))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.isSuccess").value(false))
+			.andExpect(jsonPath("$.code").value("NO_NEW_MESSAGES"))
+			.andExpect(jsonPath("$.result").value(org.hamcrest.Matchers.nullValue()));
+
+		org.mockito.Mockito.verifyNoInteractions(generation);
 	}
 
 	@Test
