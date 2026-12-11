@@ -61,7 +61,7 @@ public class GeminiEmbeddingProvider implements EmbeddingProvider {
 		catch (ApiException e) {
 			// 원문 메시지에 요청 정보가 들어갈 수 있어 상태 코드만 남긴다.
 			throw new EmbeddingException("Gemini 임베딩 호출 실패: HTTP " + e.code() + " " + e.status(),
-					isRetryable(e.code()), e);
+					isRetryable(e.code()), e.code() == 429, e);
 		}
 		catch (GenAiIOException e) {
 			throw new EmbeddingException("Gemini 임베딩 네트워크 오류", true, e);
