@@ -1,0 +1,91 @@
+package com.asbg.awsstudymcp.study;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+
+import com.asbg.awsstudymcp.common.ApiException;
+import com.asbg.awsstudymcp.message.MessageItem;
+import com.asbg.awsstudymcp.message.MessageService;
+import com.asbg.awsstudymcp.qa.enums.Domain;
+import com.asbg.awsstudymcp.qa.enums.EmbeddingStatus;
+import com.asbg.awsstudymcp.qa.enums.Source;
+import com.asbg.awsstudymcp.qa.enums.Verification;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class RecordStudyServiceTest {
+
+	private final MessageService messages = mock(MessageService.class);
+	private final GenerationProvider generation = mock(GenerationProvider.class);
+
+	@Test
+	void preparesBatchWithSnapshotBoundaryAndDistinctReferenceCount() {
+		when(messages.findUnrecorded("user", "session")).thenReturn(new MessageService.Unrecorded("previous",
+				List.of(message("first", List.of("qa1")), message("last", List.of("qa1", "qa2")))));
+		when(generation.generate(anyString(), contains("messages"))).thenReturn("""
+			{"records":[
+			  {"question":"S3란?","answer":"객체 스토리지","domain":"TECH","tags":[" S3 "],"primaryTag":"S3"},
+			  {"question":"역할이란?","answer":"임시 자격 증명","domain":"INVALID","tags":[]}
+			]}
+			""");
+		var study = service((user, session, key, prepare) -> {
+			assertEquals("user", user);
+			assertEquals("session", session);
+			assertEquals("retry-key", key);
+			var batch = prepare.get();
+			assertEquals("previous", batch.previousMessageId());
+			assertEquals("last", batch.lastMessageId());
+			assertEquals(2, batch.records().size());
+			assertEquals(List.of(2, 2), batch.records().stream().map(RecordedStudyPersistence.GeneratedQa::referenceCount).toList());
+			var first = batch.records().getFirst();
+			assertEquals(Source.INTERNAL_AI, first.source());
+			assertEquals(Verification.UNVERIFIED, first.verification());
+			assertEquals(EmbeddingStatus.PENDING, first.embeddingStatus());
+			assertEquals("s3", first.classification().primaryTag());
+			assertEquals(Domain.UNCLASSIFIED, batch.records().getLast().classification().domain());
+			return List.of("saved1", "saved2");
+		});
+
+		assertEquals(List.of("saved1", "saved2"), study.save("user", "session", "retry-key"));
+	}
+
+	@Test
+	void skipsGenerationWhenNoMessagesAreAvailable() {
+		when(messages.findUnrecorded("user", "session"))
+				.thenReturn(new MessageService.Unrecorded("previous", List.of()));
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("Batch must not be created.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+		assertEquals("NO_NEW_MESSAGES", error.code().code());
+		verifyNoInteractions(generation);
+	}
+
+	@Test
+	void replaysExistingResultWithoutReadingMessagesOrCallingGemini() {
+		var study = service((user, session, key, prepare) -> List.of("existing"));
+
+		assertEquals(List.of("existing"), study.save("user", "session", "key"));
+		verifyNoInteractions(messages, generation);
+	}
+
+	private RecordStudyService service(RecordedStudyPersistence persistence) {
+		var beans = new StaticListableBeanFactory(Map.of("persistence", persistence));
+		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));
+	}
+
+	private static MessageItem message(String id, List<String> referenceIds) {
+		var message = MessageItem.create("user", "session", id, Instant.EPOCH);
+		message.setQuestion("질문");
+		message.setAnswer("답변");
+		message.setReferenceQaIds(referenceIds);
+		return message;
+	}
+}

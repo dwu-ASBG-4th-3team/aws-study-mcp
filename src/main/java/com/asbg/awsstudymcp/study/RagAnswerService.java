@@ -100,7 +100,7 @@ public class RagAnswerService {
 				List.copyOf(sources), List.copyOf(references.keySet()));
 	}
 
-	private static Classification classification(JsonNode result) {
+	static Classification classification(JsonNode result) {
 		Domain domain;
 		try {
 			domain = Domain.valueOf(result.path("domain").asText());
