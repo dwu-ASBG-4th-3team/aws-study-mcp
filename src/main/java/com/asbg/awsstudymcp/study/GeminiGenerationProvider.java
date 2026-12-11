@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -17,6 +19,8 @@ import tools.jackson.databind.JsonNode;
 
 @Component
 public class GeminiGenerationProvider implements GenerationProvider {
+
+    private static final Logger log = LoggerFactory.getLogger(GeminiGenerationProvider.class);
 
     private static final int DEFAULT_MAX_INPUT_TOKENS = 24_576;
     private static final int DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
@@ -110,16 +114,21 @@ public class GeminiGenerationProvider implements GenerationProvider {
 
     private JsonNode call(String operation, Map<String, ?> body) {
         for (int attempt = 0; ; attempt++) {
+            long started = System.nanoTime();
             try {
-                return client.post()
+                var response = client.post()
                         .uri("/v1beta/models/{modelId}:{operation}", modelId, operation)
                         .header("x-goog-api-key", apiKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .body(body)
                         .retrieve()
-                        .body(JsonNode.class);
+                        .toEntity(JsonNode.class);
+                logCall(operation, attempt, started, response.getStatusCode().value(), null, response.getBody());
+                return response.getBody();
             } catch (RestClientResponseException error) {
                 int status = error.getStatusCode().value();
+                logCall(operation, attempt, started, status,
+                        status == 429 ? "AI_RATE_LIMITED" : "AI_GENERATION_FAILED", null);
                 if (status == 429) {
                     throw rateLimited();
                 }
@@ -133,9 +142,40 @@ public class GeminiGenerationProvider implements GenerationProvider {
                     throw failed("AI 요청이 중단되었습니다.");
                 }
             } catch (RestClientException error) {
+                logCall(operation, attempt, started, null, "AI_GENERATION_FAILED", null);
                 throw failed("현재 AI 서비스 응답을 처리할 수 없습니다.");
             }
         }
+    }
+
+    private void logCall(String operation, int attempt, long started, Integer status, String errorCode,
+            JsonNode response) {
+        var event = errorCode == null ? log.atInfo() : log.atWarn();
+        event = event.addKeyValue("provider", "gemini")
+                .addKeyValue("modelId", modelId)
+                .addKeyValue("operation", operation)
+                .addKeyValue("attempt", attempt + 1)
+                .addKeyValue("durationMs", (System.nanoTime() - started) / 1_000_000)
+                .addKeyValue("success", errorCode == null);
+        if (status != null) {
+            event.addKeyValue("httpStatus", status);
+        }
+        if (errorCode != null) {
+            event.addKeyValue("errorCode", errorCode);
+        }
+        if (response != null && "generateContent".equals(operation)) {
+            JsonNode usage = response.path("usageMetadata");
+            var tokenFields = Map.of("promptTokenCount", "inputTokens",
+                    "candidatesTokenCount", "outputTokens", "thoughtsTokenCount", "thinkingTokens",
+                    "totalTokenCount", "totalTokens");
+            for (var field : tokenFields.entrySet()) {
+                JsonNode value = usage.path(field.getKey());
+                if (value.isIntegralNumber()) {
+                    event.addKeyValue(field.getValue(), value.asLong());
+                }
+            }
+        }
+        event.log("Gemini API 호출");
     }
 
     private static String extractAnswer(JsonNode response) {

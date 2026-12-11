@@ -1,12 +1,18 @@
 package com.asbg.awsstudymcp.study;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
@@ -60,6 +66,67 @@ class GeminiGenerationProviderTest {
 
         assertEquals("{}", provider.generate("system", "question"));
         server.verify();
+    }
+
+    @Test
+    void mapsReadTimeoutWithoutRetryingGeneration() {
+        var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var provider = new GeminiGenerationProvider(builder.build(), "test-key", "gemini-3.5-flash-lite");
+        String modelUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite";
+        server.expect(requestTo(modelUrl + ":countTokens"))
+                .andRespond(withSuccess("{\"totalTokens\": 20}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(modelUrl + ":generateContent"))
+                .andRespond(request -> { throw new java.net.SocketTimeoutException("test timeout"); });
+
+        var error = assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+
+        assertEquals(GenerationException.Code.AI_GENERATION_FAILED, error.getCode());
+        server.verify();
+    }
+
+    @Test
+    void logsUsageWithoutLoggingPromptKeyOrGeneratedText() {
+        var logger = (Logger) LoggerFactory.getLogger(GeminiGenerationProvider.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
+            var server = MockRestServiceServer.bindTo(builder).build();
+            var provider = new GeminiGenerationProvider(builder.build(), "test-secret-key", "gemini-3.5-flash-lite");
+            String modelUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite";
+            server.expect(requestTo(modelUrl + ":countTokens"))
+                    .andRespond(withSuccess("{\"totalTokens\":12}", MediaType.APPLICATION_JSON));
+            server.expect(requestTo(modelUrl + ":generateContent"))
+                    .andRespond(withSuccess("""
+                            {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"private-answer"}]}}],
+                             "usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":5,
+                                              "thoughtsTokenCount":3,"totalTokenCount":20}}
+                            """, MediaType.APPLICATION_JSON));
+
+            provider.generate("private-instruction", "private-question");
+
+            assertEquals(2, appender.list.size());
+            var generation = appender.list.getLast();
+            var fields = new java.util.HashMap<String, Object>();
+            generation.getKeyValuePairs().forEach(pair -> fields.put(pair.key, pair.value));
+            assertEquals("generateContent", fields.get("operation"));
+            assertEquals(200, fields.get("httpStatus"));
+            assertEquals(12L, fields.get("inputTokens"));
+            assertEquals(5L, fields.get("outputTokens"));
+            assertEquals(3L, fields.get("thinkingTokens"));
+            assertEquals(20L, fields.get("totalTokens"));
+            assertTrue((Long) fields.get("durationMs") >= 0);
+            String logged = generation.getFormattedMessage() + fields;
+            for (String secret : java.util.List.of("test-secret-key", "private-instruction", "private-question", "private-answer")) {
+                assertFalse(logged.contains(secret));
+            }
+            server.verify();
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     private void verifyErrorMapping(
