@@ -25,7 +25,7 @@ class DefaultAskStudyServiceTest {
 	void passesGeneratedQaToStorageWithInternalSourceAndReferenceMetadata() {
 		var rag = mock(RagAnswerService.class);
 		when(rag.generate("user", "질문")).thenReturn(new RagAnswerService.Answer("답변",
-				new RagAnswerService.Classification(Domain.TECH, List.of("s3"), "s3"), List.of("ref"), 2));
+				new RagAnswerService.Classification(Domain.TECH, List.of("s3"), "s3"), List.of("ref"), List.of("ref", "ref2")));
 		var saved = new AskStudyService.Response("saved", "답변", Domain.TECH, List.of("ref"),
 				Verification.UNVERIFIED, 2);
 		AskStudyPersistence persistence = (user, question, key, generate) -> {
