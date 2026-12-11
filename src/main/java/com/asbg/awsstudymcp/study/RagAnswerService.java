@@ -50,6 +50,7 @@ public class RagAnswerService {
 	}
 
 	public Answer generate(String authenticatedUserId, String question) {
+		question = new AskStudyService.Request(question).question();
 		SearchService search = searchServices.getIfAvailable();
 		if (search == null) {
 			throw new ApiException(SearchErrorCode.SEARCH_UNAVAILABLE);
