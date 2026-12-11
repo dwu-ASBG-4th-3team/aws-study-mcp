@@ -128,6 +128,17 @@ try {
 }
 ```
 
+AWS 검색과 Gemini를 함께 확인하려면 개발 환경의 AWS 읽기 권한, DynamoDB 테이블, S3 Vectors 버킷·인덱스, Gemini 키를 설정한다. Cognito 설정은 개발 환경의 값을 사용한다. `RAG_TEST_USER_ID`, `RAG_TEST_QUESTION`, `RAG_TEST_QA_ID`에는 테스트 계정, 관련 질문, 이미 인덱싱된 활성 QA ID를 지정한다. 이 테스트는 검색·QA 원문 조회·답변 생성을 수행한다.
+
+```powershell
+$env:RUN_RAG_LIVE = 'true'
+try {
+    .\gradlew.bat test --rerun-tasks --tests '*RagLiveIntegrationTest'
+} finally {
+    Remove-Item Env:RUN_RAG_LIVE -ErrorAction SilentlyContinue
+}
+```
+
 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. AWS 개발 환경의 검색부터 Gemini까지의 검증, 실제 복수 QA 저장 및 인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정은 후속 검증 항목이다.
 
 ## 👥 팀원별 역할
