@@ -108,6 +108,8 @@ AWS 연동을 테스트할 때는 사용하는 기능에 맞춰 AWS 자격 증�
 | `GEMINI_GENERATION_MAX_OUTPUT_TOKENS` | `8192` | Gemini 생성 요청의 최대 출력 토큰 |
 | `GEMINI_GENERATION_MAX_CONCURRENT_CALLS` | `4` | 서버 인스턴스 한 개의 동시 생성 작업 수 |
 | `GEMINI_GENERATION_READ_TIMEOUT_MS` | `30000` | HTTP 요청 한 건의 읽기 제한 시간 |
+| `STUDY_RECORD_MAX_INPUT_LENGTH` | `16000` | REST-015 요약 대상 질문·답변 본문 문자 수 |
+| `STUDY_RECORD_MAX_RECORDS` | `5` | REST-015 요청당 생성 QA 한도 |
 
 연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다.
 

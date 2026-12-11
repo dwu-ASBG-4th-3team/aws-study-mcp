@@ -79,7 +79,7 @@ class RecordStudyServiceTest {
 	@Test
 	void rejectsOverlongSummaryInputBeforeCallingGemini() {
 		var longMessage = message("last", List.of());
-		longMessage.setAnswer("가".repeat(RecordStudyService.MAX_INPUT_LENGTH));
+		longMessage.setAnswer("가".repeat(RecordStudyService.DEFAULT_MAX_INPUT_LENGTH));
 		when(messages.findUnrecorded("user", "session"))
 			.thenReturn(new MessageService.Unrecorded("previous", List.of(longMessage)));
 		var study = service((user, session, key, prepare) -> {
@@ -110,6 +110,26 @@ class RecordStudyServiceTest {
 
 		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
 		assertEquals("COMMON_500", error.code().code());
+	}
+
+	@Test
+	void usesConfiguredRecordLimitForPromptAndValidation() {
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded(null, List.of(message("last", List.of()))));
+		when(generation.generate(contains("최대 1개"), anyString())).thenReturn("""
+			{"records":[{"question":"질문 1","answer":"답변 1"},{"question":"질문 2","answer":"답변 2"}]}
+			""");
+		RecordedStudyPersistence persistence = (user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("설정 한도를 초과하면 저장을 진행하지 않아야 합니다.");
+		};
+		var beans = new StaticListableBeanFactory(Map.of("persistence", persistence));
+		var study = new RecordStudyService(messages, generation,
+				beans.getBeanProvider(RecordedStudyPersistence.class), 100, 1);
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+		assertEquals("COMMON_500", error.code().code());
+		verify(generation).generate(contains("최대 1개"), anyString());
 	}
 
 	private RecordStudyService service(RecordedStudyPersistence persistence) {
