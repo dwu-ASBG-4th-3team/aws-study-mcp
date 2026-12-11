@@ -16,6 +16,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.asbg.awsstudymcp.auth.CurrentUserProvider;
 import com.asbg.awsstudymcp.common.Ulid;
+import com.asbg.awsstudymcp.mcp.StudyTools;
 import com.asbg.awsstudymcp.message.MessageService;
 import com.asbg.awsstudymcp.qa.QaItem;
 import com.asbg.awsstudymcp.qa.QaRepository;
@@ -33,7 +34,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "app.dynamodb.table-name=web-study-integration-test")
+@SpringBootTest(properties = {"app.dynamodb.table-name=web-study-integration-test", "app.study.mcp.enabled=true"})
 @ActiveProfiles("local")
 class WebStudyIntegrationTest {
 
@@ -42,6 +43,8 @@ class WebStudyIntegrationTest {
 	@MockitoBean GenerationProvider generation;
 	@MockitoBean EmbeddingProvider embeddings;
 	@MockitoBean VectorSearchClient vectors;
+	@MockitoBean AskStudyPersistence qaStorage;
+	@Autowired StudyTools studyTools;
 
 	@Autowired DynamoDbTable<QaItem> table;
 	@Autowired SessionService sessions;
@@ -96,6 +99,29 @@ class WebStudyIntegrationTest {
 		assertEquals(2, unrecorded.messages().size());
 		assertEquals("S3가 뭐야?", unrecorded.messages().getLast().getQuestion());
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@Test
+	void mcpAskStudyUsesQaStorageInsteadOfCreatingAWebMessage() {
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"answer":"S3는 객체 스토리지예요.","domain":"TECH","tags":["s3"],
+			 "primaryTag":"s3","sources":[]}
+			""");
+		when(qaStorage.save(eq(userId), eq("S3가 뭐야?"), eq("mcp-retry-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<AskStudyPersistence.GeneratedQa> generate = call.getArgument(3);
+				var qa = generate.get();
+				assertEquals(com.asbg.awsstudymcp.qa.enums.Source.INTERNAL_AI, qa.source());
+				assertEquals(com.asbg.awsstudymcp.qa.enums.Verification.UNVERIFIED, qa.verification());
+				return new AskStudyService.Response("stored-qa", qa.answer(), qa.domain(), qa.sources(),
+						qa.verification(), qa.referenceCount());
+			});
+
+		var result = studyTools.askStudy("S3가 뭐야?", "mcp-retry-key");
+
+		assertEquals(Boolean.FALSE, result.isError());
+		assertEquals("stored-qa", ((java.util.Map<?, ?>) result.structuredContent()).get("qaId"));
+		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
 	}
 
 	@Test
