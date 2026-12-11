@@ -11,8 +11,8 @@ AWS Certified Cloud Practitioner(CLF) 학습 중 생성한 Q&A를 원격 MCP로 
 | 단계 | 주요 기능 | 관련 기술 |
 | --- | --- | --- |
 | **G0 · 기록 및 인증** | `save_qa`로 질문·답변·출처 저장, `rate_answer`로 이해도 기록, `delete_qa`로 삭제 | Cognito, DynamoDB, Remote MCP |
-| **G1 · 의미 검색** | `search_past_qa`로 유사 질문 조회, 비동기 인덱싱과 실패 재시도 | Bedrock Embeddings, S3 Vectors, SQS, Lambda |
-| **G2 · AI 응답과 분석** | `ask_study`로 과거 기록을 참고한 답변 생성 및 자동 저장, CLF 영역별 약점 집계 | Amazon Bedrock, DynamoDB Export, S3, Glue Data Catalog, Athena |
+| **G1 · 의미 검색** | `search_past_qa`로 유사 질문 조회, 비동기 인덱싱과 실패 재시도 | Gemini Embedding API, S3 Vectors, SQS, Lambda |
+| **G2 · AI 응답과 분석** | `ask_study`로 과거 기록을 참고한 답변 생성 및 자동 저장, CLF 영역별 약점 집계 | Gemini Generation API, DynamoDB Export, S3, Glue Data Catalog, Athena |
 
 ## 🏗️ 서비스 구성
 
@@ -25,7 +25,7 @@ flowchart LR
     ALB --> ECS["ECS Fargate · Spring Boot"]
     ECS --> COG["Cognito 토큰 검증"]
     ECS --> DDB["DynamoDB · Q&A 원본"]
-    ECS --> BR["Amazon Bedrock"]
+    ECS --> BR["Gemini API"]
     ECS --> VEC["S3 Vectors · 유사 질문 검색"]
 ```
 
@@ -58,12 +58,12 @@ MCP 도구와 REST 컨트롤러가 기능별 서비스 로직을 공유하는 �
 │   │   │   ├── search/
 │   │   │   │   ├── SearchController.java  # 웹 대시보드용 검색 REST API
 │   │   │   │   ├── SearchService.java     # 벡터 검색 후 Q&A 원문 조회
-│   │   │   │   ├── EmbeddingClient.java   # Bedrock 질문 임베딩
+│   │   │   │   ├── GeminiEmbeddingProvider.java # Gemini 질문 임베딩
 │   │   │   │   ├── VectorSearchClient.java # S3 Vectors 조회
 │   │   │   │   └── IndexingPublisher.java # SQS에 인덱싱 이벤트 발행
 │   │   │   ├── study/
 │   │   │   │   ├── StudyService.java      # 검색 문맥 구성·답변 생성·자동 저장
-│   │   │   │   └── BedrockAnswerClient.java # Bedrock 생성 모델 호출
+│   │   │   │   └── GeminiGenerationProvider.java # Gemini 생성 모델 호출
 │   │   │   └── analytics/
 │   │   │       ├── AnalyticsController.java # 개인 학습 통계 REST API
 │   │   │       └── AnalyticsService.java  # S3에 저장된 분석 결과 조회
@@ -97,6 +97,38 @@ JDK를 설치하고 **백엔드 저장소 루트**에서 실행합니다. 아래
 ```
 
 AWS 연동을 테스트할 때는 사용하는 기능에 맞춰 AWS 자격 증명, 리전, Cognito 설정과 DynamoDB 등의 리소스 정보를 구성합니다. 배포 환경에서 MCP 클라이언트는 `/mcp`로 연결하고, 웹 대시보드는 `/api`로 데이터를 조회합니다.
+
+## G2 AI 응답 설정 및 검증
+
+| 환경변수 | 기본값 | 적용 범위 |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | 없음 | 팀 공용 키를 실행 환경에서 주입 |
+| `GEMINI_GENERATION_MODEL` | `gemini-3.5-flash-lite` | 답변 생성과 대화 요약 |
+| `GEMINI_GENERATION_MAX_INPUT_TOKENS` | `24576` | 시스템 지시와 문맥을 포함한 요청을 `countTokens`로 검사 |
+| `GEMINI_GENERATION_MAX_OUTPUT_TOKENS` | `8192` | Gemini 생성 요청의 최대 출력 토큰 |
+| `GEMINI_GENERATION_MAX_CONCURRENT_CALLS` | `4` | 서버 인스턴스 한 개의 동시 생성 작업 수 |
+| `GEMINI_GENERATION_READ_TIMEOUT_MS` | `30000` | HTTP 요청 한 건의 읽기 제한 시간 |
+
+연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다.
+
+답변 프롬프트는 질문, 최근 대화, 참고 QA를 구조화된 데이터로 전달한다. 과거 기록의 명령은 실행 지시로 취급하지 않으며, 서버는 모델이 반환한 출처 ID를 실제로 전달한 QA와 대조한다. 요약 프롬프트는 주제별 Q&A와 분류값을 요청하고, 서버는 분류 규칙을 위반한 결과에 미분류 값을 적용한다.
+
+```powershell
+.\gradlew.bat test
+```
+
+기본 테스트는 생성·검색 서비스와 DynamoDB Local을 사용해 QA 필터링, 웹 MESSAGE 저장, 요약 검증, 호출 제한·타임아웃·잘못된 응답을 검증한다. 실제 Gemini 품질 검증에는 로컬 환경에 주입한 팀 API 키를 사용한다.
+
+```powershell
+$env:RUN_GEMINI_QUALITY_SMOKE = 'true'
+try {
+    .\gradlew.bat test --rerun-tasks --tests '*GeminiStudyQualitySmokeTest'
+} finally {
+    Remove-Item Env:RUN_GEMINI_QUALITY_SMOKE -ErrorAction SilentlyContinue
+}
+```
+
+호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. AWS 개발 환경의 검색부터 Gemini까지의 검증, 실제 복수 QA 저장 및 인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정은 후속 검증 항목이다.
 
 ## 👥 팀원별 역할
 
