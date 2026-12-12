@@ -24,6 +24,9 @@ app:
     # 값이 없으면 기동에 실패한다.
     table-name: ${DYNAMODB_TABLE_NAME:}
     region: ${AWS_REGION:}
+  indexing:
+    # 값이 없으면 인덱싱 이벤트를 발행하지 않고 로그만 남긴다 (IndexingConfig). 리전은 app.dynamodb.region을 쓴다.
+    queue-url: ${INDEXING_QUEUE_URL:}
   gemini:
     embedding:
       # 키가 없으면 임베딩 빈을 만들지 않는다 (GeminiEmbeddingConfig).

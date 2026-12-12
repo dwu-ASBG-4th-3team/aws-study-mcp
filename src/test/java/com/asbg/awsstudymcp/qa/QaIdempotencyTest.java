@@ -36,6 +36,7 @@ import com.asbg.awsstudymcp.idempotency.IdempotencyItem;
 import com.asbg.awsstudymcp.qa.enums.Domain;
 import com.asbg.awsstudymcp.qa.enums.Rating;
 import com.asbg.awsstudymcp.qa.exception.QaErrorCode;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import com.asbg.awsstudymcp.support.LocalDynamoDb;
 
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -377,7 +378,7 @@ class QaIdempotencyTest {
 	}
 
 	private static QaService service(DynamoDbClient client, Instant now) {
-		return new QaService(repository(client), Clock.fixed(now, ZoneOffset.UTC));
+		return new QaService(repository(client), mock(IndexingPublisher.class), Clock.fixed(now, ZoneOffset.UTC));
 	}
 
 	// count번째 트랜잭션 직전에 다른 작업이 끼어드는 상황
