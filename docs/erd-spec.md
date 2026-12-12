@@ -307,8 +307,8 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 | 메시지 ID | `messageId` | String | PK, 필수 | ULID |
 | 사용자 ID | `userId` | String | FK, 필수 | `USER.userId` 직접 참조 |
 | 세션 ID | `sessionId` | String | FK, 필수 | `SESSION.sessionId` 참조 |
-| 질문 | `question` | String | 필수 | 사용자 질문 |
-| 답변 | `answer` | String | 필수 | AI 답변 |
+| 질문 | `question` | String | 필수 | 사용자 질문, 앞뒤 공백 제거 후 최대 2,000자 |
+| 답변 | `answer` | String | 필수 | AI 답변, 앞뒤 공백 제거 후 최대 20,000자 |
 | 참고 기록 수 | `referenceCount` | Number | 필수, 기본값 0 | 답변 생성 시 참고한 과거 기록 개수(생성 당시 기준) |
 | 참고 기록 ID 목록 | `referenceQaIds` | List of String | 선택, 기본값 `[]` | 답변 생성 시 실제 문맥에 포함한 과거 QA ID 목록 |
 | 생성 일시 | `createdAt` | String | 필수 | UTC, ISO 8601 |
@@ -358,7 +358,7 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 - 인증된 사용자의 PK에서 SK가 `MSG#{sessionId}#`으로 시작하는 레코드를 Query한다.
 - 조회 전 해당 세션의 존재 여부 및 사용자 소유권을 검증한다.
 - 세션별 대화 조회에는 별도의 GSI를 사용하지 않는다.
-- 전체 세션 대화는 MESSAGE ID 기준 오름차순으로 조회하여 이전 대화부터 순서대로 반환한다.
+- 세션 상세 조회는 커서 페이징을 적용한다. 커서가 없으면 최신 MESSAGE부터 `limit`개(기본 20, 1~50)를 강한 일관성·내림차순으로 조회하고, 다음 커서는 그보다 이전 대화를 가리킨다. 한 페이지 안에서는 MESSAGE ID 기준 오름차순(이전 대화부터)으로 반환한다.
 - AI 입력 문맥에 사용할 최근 MESSAGE는 강한 일관성을 적용하여 내림차순으로 최대 5개 조회한 후 시간순으로 재정렬한다.
 - `lastRecordedMessageId` 이후의 MESSAGE 조회에는 해당 ID를 기준으로 SK 범위 조회를 적용한다.
 - MESSAGE 조회 시 QA의 존재 여부는 조회 조건으로 사용하지 않는다.
