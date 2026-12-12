@@ -2,6 +2,7 @@ package com.asbg.awsstudymcp.qa;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import com.asbg.awsstudymcp.common.Ulid;
 import com.asbg.awsstudymcp.common.pagination.CursorPageRes;
 import com.asbg.awsstudymcp.qa.dto.res.QaSummary;
 import com.asbg.awsstudymcp.qa.enums.Domain;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import com.asbg.awsstudymcp.support.LocalDynamoDb;
 
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -40,7 +42,7 @@ class QaListTest {
 		var client = DynamoDbEnhancedClient.builder().dynamoDbClient(dynamoDb).build();
 		table = client.table("qa-list-test", TableSchema.fromBean(QaItem.class));
 		LocalDynamoDb.createTable(table);
-		service = new QaService(new DynamoDbQaRepository(client, dynamoDb, table));
+		service = new QaService(new DynamoDbQaRepository(client, dynamoDb, table), mock(IndexingPublisher.class));
 	}
 
 	@Test
