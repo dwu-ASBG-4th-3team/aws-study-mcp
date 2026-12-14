@@ -5,6 +5,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -191,18 +192,22 @@ class WebStudyIntegrationTest {
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
 	}
 
-	@Test
-	void doesNotStoreAMessageWhenGeminiIsRateLimited() throws Exception {
+	@ParameterizedTest
+	@CsvSource({"AI_RATE_LIMITED, 429, COMMON_429", "AI_GENERATION_FAILED, 500, COMMON_500"})
+	void generationFailureDoesNotChangeSessionOrStoreData(
+			GenerationException.Code error, int httpStatus, String responseCode) throws Exception {
+		var previous = sessions.get(userId, sessionId, null, null);
 		when(generation.generate(anyString(), anyString())).thenThrow(new GenerationException(
-				GenerationException.Code.AI_RATE_LIMITED, "test failure"));
+				error, "test failure"));
 
 		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
 				.contentType(MediaType.APPLICATION_JSON).content("""
 					{"question":"S3가 뭐야?"}
 					"""))
-			.andExpect(status().isTooManyRequests())
-			.andExpect(jsonPath("$.code").value("COMMON_429"));
+			.andExpect(status().is(httpStatus))
+			.andExpect(jsonPath("$.code").value(responseCode));
 
+		assertEquals(previous, sessions.get(userId, sessionId, null, null));
 		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
 	}
