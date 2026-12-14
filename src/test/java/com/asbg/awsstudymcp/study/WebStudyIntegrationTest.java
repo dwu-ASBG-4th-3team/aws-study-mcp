@@ -318,6 +318,28 @@ class WebStudyIntegrationTest {
 	}
 
 	@ParameterizedTest
+	@CsvSource({"AI_RATE_LIMITED, COMMON_429", "AI_GENERATION_FAILED, COMMON_500"})
+	void mcpReportsGenerationFailureWithoutPreparingARecord(
+			GenerationException.Code error, String responseCode) {
+		String question = "S3가 뭐야?";
+		when(generation.generate(anyString(), anyString())).thenThrow(new GenerationException(error, "test failure"));
+		when(qaStorage.save(eq(userId), eq(question), eq("mcp-retry-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<AskStudyPersistence.GeneratedQa> generate = call.getArgument(3);
+				generate.get();
+				throw new AssertionError("답변 생성이 실패하면 저장용 QA를 반환하면 안 됩니다.");
+			});
+
+		var result = studyTools.askStudy(question, "mcp-retry-key");
+
+		assertEquals(Boolean.TRUE, result.isError());
+		var response = (java.util.Map<?, ?>) result.structuredContent();
+		assertEquals(responseCode, response.get("code"));
+		assertFalse(response.containsKey("qaId"));
+		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@ParameterizedTest
 	@ValueSource(ints = {0, 20_001})
 	void invalidModelResponseDoesNotChangeSessionOrStoreData(int answerLength) throws Exception {
 		var previous = sessions.get(userId, sessionId, null, null);
