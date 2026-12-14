@@ -4,6 +4,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -170,10 +172,12 @@ class WebStudyIntegrationTest {
 		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
 	}
 
-	@Test
-	void invalidModelResponseDoesNotChangeSessionOrStoreData() throws Exception {
+	@ParameterizedTest
+	@ValueSource(ints = {0, 20_001})
+	void invalidModelResponseDoesNotChangeSessionOrStoreData(int answerLength) throws Exception {
 		var previous = sessions.get(userId, sessionId, null, null);
-		when(generation.generate(anyString(), anyString())).thenReturn("{\"answer\":\" \"}");
+		String answer = "가".repeat(answerLength);
+		when(generation.generate(anyString(), anyString())).thenReturn("{\"answer\":\"" + answer + "\"}");
 
 		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
 				.contentType(MediaType.APPLICATION_JSON).content("""
