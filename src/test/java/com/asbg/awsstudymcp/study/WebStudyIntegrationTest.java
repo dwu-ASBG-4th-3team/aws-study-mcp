@@ -295,25 +295,34 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
-	void mcpAskStudyUsesQaStorageInsteadOfCreatingAWebMessage() {
+	void mcpAskStudyReusesStoredResultWithoutSearchingOrGeneratingAgain() {
 		when(generation.generate(anyString(), anyString())).thenReturn("""
 			{"answer":"S3는 객체 스토리지예요.","domain":"TECH","tags":["s3"],
 			 "primaryTag":"s3","sources":[]}
 			""");
+		var stored = new AskStudyService.Response("stored-qa", "S3는 객체 스토리지예요.",
+				Domain.TECH, List.of(), Verification.UNVERIFIED, 0);
 		when(qaStorage.save(eq(userId), eq("S3가 뭐야?"), eq("mcp-retry-key"), any()))
 			.thenAnswer(call -> {
 				java.util.function.Supplier<AskStudyPersistence.GeneratedQa> generate = call.getArgument(3);
 				var qa = generate.get();
 				assertEquals(com.asbg.awsstudymcp.qa.enums.Source.INTERNAL_AI, qa.source());
-				assertEquals(com.asbg.awsstudymcp.qa.enums.Verification.UNVERIFIED, qa.verification());
-				return new AskStudyService.Response("stored-qa", qa.answer(), qa.domain(), qa.sources(),
-						qa.verification(), qa.referenceCount());
-			});
+				assertEquals(Verification.UNVERIFIED, qa.verification());
+				assertEquals(stored.answer(), qa.answer());
+				return stored;
+			})
+			.thenReturn(stored);
 
-		var result = studyTools.askStudy("S3가 뭐야?", "mcp-retry-key");
+		var first = studyTools.askStudy("S3가 뭐야?", "mcp-retry-key");
+		var retry = studyTools.askStudy("S3가 뭐야?", "mcp-retry-key");
 
-		assertEquals(Boolean.FALSE, result.isError());
-		assertEquals("stored-qa", ((java.util.Map<?, ?>) result.structuredContent()).get("qaId"));
+		assertEquals(Boolean.FALSE, first.isError());
+		assertEquals(Boolean.FALSE, retry.isError());
+		assertEquals("stored-qa", ((java.util.Map<?, ?>) first.structuredContent()).get("qaId"));
+		assertEquals(first.structuredContent(), retry.structuredContent());
+		org.mockito.Mockito.verify(embeddings).embedQuery(anyString());
+		org.mockito.Mockito.verify(vectors).query(anyList(), anyInt(), any());
+		org.mockito.Mockito.verify(generation).generate(anyString(), anyString());
 		assertTrue(messages.findUnrecorded(userId, sessionId).messages().isEmpty());
 	}
 
