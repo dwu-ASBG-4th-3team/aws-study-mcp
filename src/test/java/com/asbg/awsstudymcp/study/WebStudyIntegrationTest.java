@@ -137,6 +137,34 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
+	void rejectsRecordingAnotherUsersSessionBeforeSummary() throws Exception {
+		String ownerId = Ulid.next();
+		String privateSession = sessions.create(ownerId).sessionId();
+		var original = messages.save(ownerId, privateSession, "S3가 뭐야?", "객체 스토리지예요.", List.of());
+		var previous = sessions.get(ownerId, privateSession, null, null);
+		when(recordStorage.save(eq(userId), eq(privateSession), eq("private-session-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<RecordedStudyPersistence.Batch> prepare = call.getArgument(3);
+				prepare.get();
+				throw new AssertionError("타인 세션의 대화는 저장용 QA로 만들 수 없습니다.");
+			});
+
+		mvc.perform(post("/api/sessions/{sessionId}/records", privateSession)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"idempotencyKey":"private-session-key"}
+					"""))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("SESSION_001"));
+
+		org.mockito.Mockito.verifyNoInteractions(generation);
+		assertEquals(previous, sessions.get(ownerId, privateSession, null, null));
+		var unrecorded = messages.findUnrecorded(ownerId, privateSession);
+		assertNull(unrecorded.lastRecordedMessageId());
+		assertEquals(1, unrecorded.messages().size());
+		assertEquals(original.getMessageId(), unrecorded.messages().getFirst().getMessageId());
+	}
+
+	@Test
 	void recordEndpointReturnsCreatedQaIdsInCommonResponse() throws Exception {
 		messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of());
 		when(generation.generate(anyString(), anyString())).thenReturn("""
