@@ -53,7 +53,7 @@ public class GeminiGenerationProvider implements GenerationProvider {
         this(client, apiKey, modelId, DEFAULT_MAX_INPUT_TOKENS, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_CONCURRENT_CALLS);
     }
 
-    private GeminiGenerationProvider(RestClient client, String apiKey, String modelId,
+    GeminiGenerationProvider(RestClient client, String apiKey, String modelId,
             int maxInputTokens, int maxOutputTokens, int maxConcurrentCalls) {
         if (maxInputTokens < 1 || maxOutputTokens < 1 || maxConcurrentCalls < 1) {
             throw new IllegalArgumentException("Gemini 호출 한도 설정은 양수여야 합니다.");
