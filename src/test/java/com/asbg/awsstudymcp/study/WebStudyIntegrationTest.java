@@ -79,10 +79,23 @@ class WebStudyIntegrationTest {
 
 	@Test
 	void savesOnlyAMessageAndExposesItToRecordStudy() throws Exception {
-		messages.save(userId, sessionId, "이전 질문", "이전 답변", List.of());
+		for (int turn = 1; turn <= 6; turn++) {
+			messages.save(userId, sessionId, "이전 질문 " + turn, "이전 답변 " + turn, List.of());
+		}
+		String otherSession = sessions.create(userId).sessionId();
+		messages.save(userId, otherSession, "다른 세션 질문", "다른 세션 답변", List.of());
+
+		var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
 		when(generation.generate(anyString(), anyString())).thenAnswer(call -> {
 			String prompt = call.getArgument(1);
-			assertTrue(prompt.contains("이전 답변"));
+			var recent = mapper.readTree(prompt).path("recentMessages");
+			assertTrue(recent.isArray());
+			assertEquals(5, recent.size());
+			for (int index = 0; index < recent.size(); index++) {
+				int turn = index + 2;
+				assertEquals("이전 질문 " + turn, recent.get(index).path("question").asText());
+				assertEquals("이전 답변 " + turn, recent.get(index).path("answer").asText());
+			}
 			return """
 				{"answer":"S3는 객체 스토리지예요.","domain":"TECH","tags":["s3"],
 				 "primaryTag":"s3","sources":[]}
@@ -100,7 +113,7 @@ class WebStudyIntegrationTest {
 
 		var unrecorded = messages.findUnrecorded(userId, sessionId);
 		assertNull(unrecorded.lastRecordedMessageId());
-		assertEquals(2, unrecorded.messages().size());
+		assertEquals(7, unrecorded.messages().size());
 		assertEquals("S3가 뭐야?", unrecorded.messages().getLast().getQuestion());
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
 	}
