@@ -42,4 +42,4 @@ jobs:
 
       # 배포 이미지가 빌드되는지까지 확인 (push는 하지 않음)
       - name: Docker build
-        run: docker build -t aws-study-mcp:ci .
+        run: docker buildx build --load --build-arg JAR_STAGE=prebuilt --build-context ci-artifacts=build/libs -t aws-study-mcp:ci .
