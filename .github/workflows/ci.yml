@@ -30,7 +30,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build and test
-        run: ./gradlew build
+        shell: bash
+        run: |
+          log_file="$(mktemp)"
+          trap 'rm -f "$log_file"' EXIT
+
+          for attempt in 1 2 3; do
+            if ./gradlew build 2>&1 | tee "$log_file"; then
+              exit 0
+            fi
+
+            if (( attempt == 3 )) ||
+              ! grep -q 'Could not resolve' "$log_file" ||
+              ! grep -q 'Received status code 429' "$log_file"; then
+              exit 1
+            fi
+
+            wait_seconds=$((attempt * 20))
+            echo "::warning::Dependency repository returned HTTP 429. Retrying Gradle in ${wait_seconds}s."
+            sleep "$wait_seconds"
+          done
 
       - name: Upload test reports
         if: failure()
