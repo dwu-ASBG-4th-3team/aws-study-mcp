@@ -77,11 +77,25 @@ class RecordStudyServiceTest {
 	}
 
 	@Test
+	void acceptsSummaryInputAtTheLimitAcrossMessages() {
+		int limit = RecordStudyService.DEFAULT_MAX_INPUT_LENGTH;
+		when(messages.findUnrecorded("user", "session")).thenReturn(summaryInput(limit));
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[{"question":"S3란?","answer":"객체 스토리지"}]}
+			""");
+		var study = service((user, session, key, prepare) -> {
+			assertEquals("last", prepare.get().lastMessageId());
+			return List.of("saved");
+		});
+
+		assertEquals(List.of("saved"), study.save("user", "session", "key"));
+		verify(generation).generate(anyString(), anyString());
+	}
+
+	@Test
 	void rejectsOverlongSummaryInputBeforeCallingGemini() {
-		var longMessage = message("last", List.of());
-		longMessage.setAnswer("가".repeat(RecordStudyService.DEFAULT_MAX_INPUT_LENGTH));
-		when(messages.findUnrecorded("user", "session"))
-			.thenReturn(new MessageService.Unrecorded("previous", List.of(longMessage)));
+		int limit = RecordStudyService.DEFAULT_MAX_INPUT_LENGTH;
+		when(messages.findUnrecorded("user", "session")).thenReturn(summaryInput(limit + 1));
 		var study = service((user, session, key, prepare) -> {
 			prepare.get();
 			throw new AssertionError("Batch must not be created.");
@@ -135,6 +149,15 @@ class RecordStudyServiceTest {
 	private RecordStudyService service(RecordedStudyPersistence persistence) {
 		var beans = new StaticListableBeanFactory(Map.of("persistence", persistence));
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));
+	}
+
+	private static MessageService.Unrecorded summaryInput(int totalLength) {
+		var first = message("first", List.of());
+		var last = message("last", List.of());
+		int remaining = totalLength - first.getQuestion().length() - first.getAnswer().length()
+				- last.getQuestion().length();
+		last.setAnswer("가".repeat(remaining));
+		return new MessageService.Unrecorded("previous", List.of(first, last));
 	}
 
 	private static MessageItem message(String id, List<String> referenceIds) {
