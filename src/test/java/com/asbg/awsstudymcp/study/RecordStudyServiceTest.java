@@ -127,6 +127,25 @@ class RecordStudyServiceTest {
 	}
 
 	@Test
+	void rejectsEntireSummaryWhenOneAnswerExceedsTheLengthLimit() {
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(message("last", List.of()))));
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[
+			  {"question":"유효한 질문","answer":"유효한 답변"},
+			  {"question":"길이 제한 확인","answer":"%s"}
+			]}
+			""".formatted("가".repeat(20_001)));
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("하나라도 길이 제한을 초과하면 QA 묶음을 저장하면 안 됩니다.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+		assertEquals("COMMON_500", error.code().code());
+	}
+
+	@Test
 	void usesConfiguredRecordLimitForPromptAndValidation() {
 		when(messages.findUnrecorded("user", "session"))
 			.thenReturn(new MessageService.Unrecorded(null, List.of(message("last", List.of()))));
