@@ -119,6 +119,24 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
+	void rejectsQuestionForAnotherUsersSessionBeforeSearchOrGeneration() throws Exception {
+		String ownerId = Ulid.next();
+		String privateSession = sessions.create(ownerId).sessionId();
+		var previous = sessions.get(ownerId, privateSession, null, null);
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages", privateSession)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"question":"S3가 뭐야?"}
+					"""))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("SESSION_001"));
+
+		org.mockito.Mockito.verifyNoInteractions(embeddings, vectors, generation);
+		assertEquals(previous, sessions.get(ownerId, privateSession, null, null));
+		assertTrue(messages.findUnrecorded(ownerId, privateSession).messages().isEmpty());
+	}
+
+	@Test
 	void recordEndpointReturnsCreatedQaIdsInCommonResponse() throws Exception {
 		messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of());
 		when(generation.generate(anyString(), anyString())).thenReturn("""
