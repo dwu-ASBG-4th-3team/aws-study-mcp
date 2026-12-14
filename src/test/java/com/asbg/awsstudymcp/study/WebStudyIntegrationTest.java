@@ -209,17 +209,27 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
-	void recordEndpointReturnsCreatedQaIdsInCommonResponse() throws Exception {
-		messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of());
+	void recordEndpointReturnsCreatedQaIdsAndCountsDistinctReferencesAcrossMessages() throws Exception {
+		String storageQa = Ulid.next();
+		String iamQa = Ulid.next();
+		messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of(storageQa));
+		var last = messages.save(userId, sessionId, "S3 접근에 IAM 역할을 쓰는 이유는?",
+				"임시 자격 증명을 사용할 수 있어요.", List.of(storageQa, iamQa));
 		when(generation.generate(anyString(), anyString())).thenReturn("""
-			{"records":[{"question":"S3란?","answer":"객체 스토리지","domain":"TECH",
-			 "tags":["s3"],"primaryTag":"s3"}]}
+			{"records":[
+			  {"question":"S3란?","answer":"객체 스토리지","domain":"TECH","tags":["s3"],"primaryTag":"s3"},
+			  {"question":"IAM 역할을 쓰는 이유는?","answer":"임시 자격 증명","domain":"SECURITY",
+			   "tags":["iam"],"primaryTag":"iam"}
+			]}
 			""");
 		when(recordStorage.save(eq(userId), eq(sessionId), eq("record-retry-key"), any()))
 			.thenAnswer(call -> {
 				java.util.function.Supplier<RecordedStudyPersistence.Batch> prepare = call.getArgument(3);
-				assertEquals(1, prepare.get().records().size());
-				return List.of("saved-qa");
+				var batch = prepare.get();
+				assertEquals(last.getMessageId(), batch.lastMessageId());
+				assertEquals(List.of(2, 2), batch.records().stream()
+						.map(RecordedStudyPersistence.GeneratedQa::referenceCount).toList());
+				return List.of("saved-storage-qa", "saved-iam-qa");
 			});
 
 		mvc.perform(post("/api/sessions/{sessionId}/records", sessionId)
@@ -229,7 +239,8 @@ class WebStudyIntegrationTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.isSuccess").value(true))
 			.andExpect(jsonPath("$.code").value("COMMON_200"))
-			.andExpect(jsonPath("$.result.qaIds[0]").value("saved-qa"));
+			.andExpect(jsonPath("$.result.qaIds[0]").value("saved-storage-qa"))
+			.andExpect(jsonPath("$.result.qaIds[1]").value("saved-iam-qa"));
 	}
 
 	@Test
