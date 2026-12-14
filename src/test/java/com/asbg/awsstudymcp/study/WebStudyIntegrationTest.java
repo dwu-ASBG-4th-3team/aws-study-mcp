@@ -1,5 +1,6 @@
 package com.asbg.awsstudymcp.study;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,8 @@ import com.asbg.awsstudymcp.mcp.StudyTools;
 import com.asbg.awsstudymcp.message.MessageService;
 import com.asbg.awsstudymcp.qa.QaItem;
 import com.asbg.awsstudymcp.qa.QaRepository;
+import com.asbg.awsstudymcp.qa.enums.Domain;
+import com.asbg.awsstudymcp.qa.enums.Verification;
 import com.asbg.awsstudymcp.search.VectorSearchClient;
 import com.asbg.awsstudymcp.search.embedding.EmbeddingProvider;
 import com.asbg.awsstudymcp.session.SessionService;
@@ -116,6 +119,47 @@ class WebStudyIntegrationTest {
 		assertEquals(7, unrecorded.messages().size());
 		assertEquals("S3가 뭐야?", unrecorded.messages().getLast().getQuestion());
 		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
+	@Test
+	void sendsFullSearchReferenceAndStoresItsIdOnce() throws Exception {
+		String qaId = Ulid.next();
+		String originalAnswer = "S3는 객체 스토리지입니다. ".repeat(40) + "백업에도 활용합니다.";
+		var qa = QaItem.create(userId, qaId, Domain.TECH, Instant.now());
+		qa.setQuestion("S3는 어떤 스토리지인가요?");
+		qa.setAnswer(originalAnswer);
+		qa.setVerification(Verification.UNVERIFIED);
+		table.putItem(qa);
+		when(vectors.query(anyList(), anyInt(), any())).thenReturn(List.of(
+				new VectorSearchClient.VectorMatch(qaId, 0.99),
+				new VectorSearchClient.VectorMatch(qaId, 0.98),
+				new VectorSearchClient.VectorMatch(Ulid.next(), 0.97)));
+
+		var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+		when(generation.generate(anyString(), anyString())).thenAnswer(call -> {
+			String prompt = call.getArgument(1);
+			var references = mapper.readTree(prompt).path("references");
+			assertEquals(1, references.size());
+			var reference = references.get(0);
+			assertEquals(qaId, reference.path("qaId").asText());
+			assertEquals(originalAnswer, reference.path("answer").asText());
+			assertEquals("UNVERIFIED", reference.path("verification").asText());
+			return """
+				{"answer":"객체 스토리지를 사용합니다.","domain":"TECH","sources":[]}
+				""";
+		});
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"question":"S3는 무엇에 쓰나요?"}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.result.referenceCount").value(1))
+			.andExpect(jsonPath("$.result.referenceQaIds").doesNotExist());
+
+		var stored = messages.findUnrecorded(userId, sessionId).messages().getFirst();
+		assertEquals(List.of(qaId), stored.getReferenceQaIds());
+		assertEquals(1, qaRepository.findPage(userId, null, null, 10).items().size());
 	}
 
 	@Test
