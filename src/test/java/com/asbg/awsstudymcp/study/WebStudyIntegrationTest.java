@@ -150,6 +150,36 @@ class WebStudyIntegrationTest {
 		org.mockito.Mockito.verifyNoInteractions(generation);
 	}
 
+	@ParameterizedTest
+	@CsvSource({"AI_RATE_LIMITED, 429, COMMON_429", "AI_GENERATION_FAILED, 500, COMMON_500"})
+	void summaryFailureKeepsMessagesAvailableForRetry(
+			GenerationException.Code error, int httpStatus, String responseCode) throws Exception {
+		var message = messages.save(userId, sessionId, "S3가 뭐야?", "객체 스토리지예요.", List.of());
+		var previous = sessions.get(userId, sessionId, null, null);
+		var previousBoundary = messages.findUnrecorded(userId, sessionId).lastRecordedMessageId();
+		when(generation.generate(anyString(), anyString())).thenThrow(new GenerationException(error, "test failure"));
+		when(recordStorage.save(eq(userId), eq(sessionId), eq("record-retry-key"), any()))
+			.thenAnswer(call -> {
+				java.util.function.Supplier<RecordedStudyPersistence.Batch> prepare = call.getArgument(3);
+				prepare.get();
+				throw new AssertionError("요약에 실패하면 저장할 QA 묶음을 반환하면 안 됩니다.");
+			});
+
+		mvc.perform(post("/api/sessions/{sessionId}/records", sessionId)
+				.contentType(MediaType.APPLICATION_JSON).content("""
+					{"idempotencyKey":"record-retry-key"}
+					"""))
+			.andExpect(status().is(httpStatus))
+			.andExpect(jsonPath("$.code").value(responseCode));
+
+		var unrecorded = messages.findUnrecorded(userId, sessionId);
+		assertEquals(previous, sessions.get(userId, sessionId, null, null));
+		assertEquals(previousBoundary, unrecorded.lastRecordedMessageId());
+		assertEquals(List.of(message.getMessageId()), unrecorded.messages().stream()
+				.map(com.asbg.awsstudymcp.message.MessageItem::getMessageId).toList());
+		assertTrue(qaRepository.findPage(userId, null, null, 10).items().isEmpty());
+	}
+
 	@Test
 	void mcpAskStudyUsesQaStorageInsteadOfCreatingAWebMessage() {
 		when(generation.generate(anyString(), anyString())).thenReturn("""
