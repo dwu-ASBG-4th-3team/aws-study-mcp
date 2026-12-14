@@ -1,3 +1,5 @@
+ARG JAR_STAGE=build
+
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 COPY gradlew settings.gradle build.gradle ./
@@ -7,10 +9,15 @@ RUN sed -i 's/\r$//' gradlew && chmod +x gradlew && ./gradlew --no-daemon depend
 COPY src src
 RUN ./gradlew --no-daemon bootJar -x test
 
+FROM scratch AS prebuilt
+COPY --from=ci-artifacts /*-SNAPSHOT.jar /workspace/build/libs/
+
+FROM ${JAR_STAGE} AS jar-source
+
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 RUN useradd --system --uid 1001 app
-COPY --from=build /workspace/build/libs/*-SNAPSHOT.jar app.jar
+COPY --from=jar-source /workspace/build/libs/*-SNAPSHOT.jar app.jar
 USER app
 EXPOSE 8080
 # 힙을 컨테이너 메모리의 75%로 제한 (나머지는 메타스페이스·스레드 스택용)
