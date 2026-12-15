@@ -177,6 +177,18 @@ class MessageServiceTest {
 	}
 
 	@Test
+	void keepsDefaultTitleWhenQuestionNormalizesToEmpty() {
+		String user = Ulid.next();
+		String sessionId = newSession(user);
+
+		// U+0085는 공백이 아니라 requireText를 통과하지만 줄바꿈으로 치환되면 빈 문자열이 된다.
+		MessageItem saved = service.save(user, sessionId, "\u0085", "a", null);
+
+		assertThat(saved.getQuestion()).isEqualTo("\u0085");
+		assertThat(session(user, sessionId).getTitle()).isEqualTo(SessionItem.DEFAULT_TITLE);
+	}
+
+	@Test
 	void keepsManualTitle() {
 		String user = Ulid.next();
 		String sessionId = newSession(user);

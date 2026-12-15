@@ -97,8 +97,12 @@ public class MessageService {
 	}
 
 	// 질문 앞 30자(코드 포인트 기준). 줄바꿈은 공백으로 바꾼다.
+	// 정리한 결과가 비면(예: 질문이 U+0085 하나뿐) null을 돌려줘 기본 제목을 유지한다.
 	private static String titleFrom(String question) {
 		String line = question.replaceAll("\\R", " ").strip();
+		if (line.isEmpty()) {
+			return null;
+		}
 		if (line.codePointCount(0, line.length()) <= AUTO_TITLE_LENGTH) {
 			return line;
 		}
