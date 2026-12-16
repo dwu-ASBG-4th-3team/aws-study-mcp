@@ -225,7 +225,7 @@ class QaApiTest {
 
 	@Test
 	void apiDocsDescribeQaApi() throws Exception {
-		JsonNode docs = call(get("/v3/api-docs"), 200);
+		JsonNode docs = call(get("/api/v3/api-docs"), 200);
 
 		assertThat(docs.get("info").get("title").asString()).isEqualTo("AWS Study MCP API");
 
