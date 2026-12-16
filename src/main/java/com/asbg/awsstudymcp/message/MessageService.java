@@ -58,6 +58,7 @@ public class MessageService {
 
 	// 답변이 정상 완료된 턴 하나를 저장하고 세션의 updatedAt(첫 메시지면 제목도)을 함께 바꾼다.
 	// referenceQaIds는 실제 AI 입력 문맥에 넣은 QA만 넘긴다. 삭제·WRONG QA 제외는 호출자 책임이다.
+	// 반환하는 createdAt은 논리적 시각이다. 세션의 updatedAt이 현재 시각 이후면 updatedAt + 1ms라서 미래 시각일 수 있다.
 	public MessageItem save(String userId, String sessionId, String question, String answer,
 			List<String> referenceQaIds) {
 		SessionIds.require(sessionId);
