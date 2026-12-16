@@ -52,7 +52,7 @@ flowchart LR
 | `requestedAt` | 발행 시각 (ISO-8601 UTC) |
 
 - **질문·답변 원문은 메시지에 넣지 않습니다.** 원문은 DynamoDB에서만 읽습니다 (개인 학습 기록이 큐와 DLQ에 14일씩 남지 않게, 256KB 제한 회피).
-- 코드: `search/IndexingEvent.java`(메시지), `search/IndexingPublisher.java`(발행 인터페이스). SQS 구현체는 큐가 생기면 추가합니다.
+- 코드: `search/IndexingEvent.java`(메시지), `search/IndexingPublisher.java`(발행 인터페이스). `search/SqsIndexingPublisher.java`(SQS 구현체, 전체 호출 제한시간 2초). 환경변수 `INDEXING_QUEUE_URL`이 비어 있으면 발행하지 않고 로그만 남깁니다.
 
 ## 3. INT-001 `UPSERT` (save_qa)
 
