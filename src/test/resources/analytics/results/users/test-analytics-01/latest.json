@@ -1,0 +1,173 @@
+{
+  "userId": "test-analytics-01",
+  "snapshotAt": "2026-12-17T14:47:13.000Z",
+  "analyzedAt": "2026-12-17T16:23:52.738Z",
+  "totalQuestions": 15,
+  "recentQuestions": 0,
+  "domainStats": [
+    {
+      "domain": "CONCEPTS",
+      "questionCount": 3,
+      "questionRatio": 20.0,
+      "ratedCount": 3,
+      "understoodCount": 1,
+      "confusedCount": 1,
+      "wrongCount": 1,
+      "understoodRate": 33.33,
+      "confusionRate": 33.33,
+      "wrongRate": 33.33,
+      "feedbackRate": 100.0,
+      "taggedQuestionCount": 0,
+      "repeatCount": 0,
+      "repeatRate": null,
+      "recentQuestionCount": 0,
+      "recentQuestionRatio": null,
+      "reviewScore": 33.33,
+      "reviewPriority": "MEDIUM"
+    },
+    {
+      "domain": "SECURITY",
+      "questionCount": 5,
+      "questionRatio": 33.33,
+      "ratedCount": 4,
+      "understoodCount": 1,
+      "confusedCount": 2,
+      "wrongCount": 1,
+      "understoodRate": 25.0,
+      "confusionRate": 40.0,
+      "wrongRate": 25.0,
+      "feedbackRate": 80.0,
+      "taggedQuestionCount": 3,
+      "repeatCount": 2,
+      "repeatRate": 66.67,
+      "recentQuestionCount": 0,
+      "recentQuestionRatio": null,
+      "reviewScore": 48.89,
+      "reviewPriority": "MEDIUM"
+    },
+    {
+      "domain": "TECH",
+      "questionCount": 4,
+      "questionRatio": 26.67,
+      "ratedCount": 3,
+      "understoodCount": 2,
+      "confusedCount": 1,
+      "wrongCount": 0,
+      "understoodRate": 66.67,
+      "confusionRate": 25.0,
+      "wrongRate": 0.0,
+      "feedbackRate": 75.0,
+      "taggedQuestionCount": 4,
+      "repeatCount": 1,
+      "repeatRate": 25.0,
+      "recentQuestionCount": 0,
+      "recentQuestionRatio": null,
+      "reviewScore": 25.0,
+      "reviewPriority": "MEDIUM"
+    },
+    {
+      "domain": "BILLING",
+      "questionCount": 2,
+      "questionRatio": 13.33,
+      "ratedCount": 2,
+      "understoodCount": 2,
+      "confusedCount": 0,
+      "wrongCount": 0,
+      "understoodRate": 100.0,
+      "confusionRate": 0,
+      "wrongRate": 0.0,
+      "feedbackRate": 100.0,
+      "taggedQuestionCount": 0,
+      "repeatCount": 0,
+      "repeatRate": null,
+      "recentQuestionCount": 0,
+      "recentQuestionRatio": null,
+      "reviewScore": null,
+      "reviewPriority": "INSUFFICIENT_DATA"
+    },
+    {
+      "domain": "UNCLASSIFIED",
+      "questionCount": 1,
+      "questionRatio": 6.67,
+      "ratedCount": 1,
+      "understoodCount": 0,
+      "confusedCount": 1,
+      "wrongCount": 0,
+      "understoodRate": 0.0,
+      "confusionRate": 100.0,
+      "wrongRate": 0.0,
+      "feedbackRate": 100.0,
+      "taggedQuestionCount": 0,
+      "repeatCount": 0,
+      "repeatRate": null,
+      "recentQuestionCount": 0,
+      "recentQuestionRatio": null,
+      "reviewScore": null,
+      "reviewPriority": null
+    }
+  ],
+  "weakTopics": [
+    {
+      "domain": "SECURITY",
+      "primaryTag": "iam",
+      "questionCount": 3,
+      "confusedCount": 2,
+      "confusionRate": 66.67,
+      "repeatCount": 2
+    },
+    {
+      "domain": "TECH",
+      "primaryTag": "s3",
+      "questionCount": 2,
+      "confusedCount": 1,
+      "confusionRate": 50.0,
+      "repeatCount": 1
+    }
+  ],
+  "nextReviewItems": [
+    {
+      "qaId": "01M85HK9G06EYMTBVHKSD0HP2H",
+      "question": "[테스트] IAM Policy는 어떻게 적용되나요?",
+      "domain": "SECURITY",
+      "primaryTag": "iam",
+      "reason": "CONFUSED"
+    },
+    {
+      "qaId": "01M85E5DW0RTS47JG9D4T2YWA1",
+      "question": "[테스트] IAM User와 IAM Role의 차이는?",
+      "domain": "SECURITY",
+      "primaryTag": "iam",
+      "reason": "CONFUSED"
+    },
+    {
+      "qaId": "01M869MAW064J71SY9BCJ56VT2",
+      "question": "[테스트] 클라우드의 탄력성이란?",
+      "domain": "CONCEPTS",
+      "primaryTag": null,
+      "reason": "CONFUSED"
+    },
+    {
+      "qaId": "01M85ZAR00N2QCFAHBDJENQY7E",
+      "question": "[테스트] S3 스토리지 클래스는 어떻게 고르나요?",
+      "domain": "TECH",
+      "primaryTag": "s3",
+      "reason": "CONFUSED"
+    }
+  ],
+  "repeatedTopics": [
+    {
+      "domain": "SECURITY",
+      "primaryTag": "iam",
+      "questionCount": 3,
+      "repeatCount": 2,
+      "lastQuestionAt": "2026-11-24T01:09:20.000Z"
+    },
+    {
+      "domain": "TECH",
+      "primaryTag": "s3",
+      "questionCount": 2,
+      "repeatCount": 1,
+      "lastQuestionAt": "2026-11-24T05:09:20.000Z"
+    }
+  ]
+}
