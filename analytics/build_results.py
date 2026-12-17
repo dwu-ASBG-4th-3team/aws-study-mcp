@@ -29,6 +29,8 @@ def build(rows, snapshot, analyzed, previous_users=()):
     end = ts(snapshot)
     if end > ts(analyzed):
         raise ValueError("Future snapshot")
+    # Java ISO_OFFSET_DATE_TIME requires extended dates even for compact CLI input.
+    snapshot_at = end.isoformat(timespec="milliseconds").replace("+00:00", "Z")
     users = defaultdict(dict)
     for uid in previous_users:
         users[uid] = {}
@@ -198,7 +200,7 @@ def build(rows, snapshot, analyzed, previous_users=()):
         )
         result[uid] = {
             "userId": uid,
-            "snapshotAt": snapshot,
+            "snapshotAt": snapshot_at,
             "analyzedAt": analyzed,
             "totalQuestions": total,
             "recentQuestions": rc,
