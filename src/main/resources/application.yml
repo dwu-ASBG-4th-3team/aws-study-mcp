@@ -14,6 +14,8 @@ spring:
           save_qa로 기록할지 물어보세요. 기록한 Q&A의 이해도는 rate_answer로 남깁니다.
 
 app:
+  analytics:
+    bucket: ${ANALYTICS_S3_BUCKET:}
   auth:
     cognito:
       issuer-uri: ${COGNITO_ISSUER_URI:https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_7ivw5PWWi}
