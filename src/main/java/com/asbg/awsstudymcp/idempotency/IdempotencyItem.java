@@ -11,7 +11,7 @@ import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbBean;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbPartitionKey;
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSortKey;
 
-// ERD 상세 명세서 3.6 IDEMPOTENCY. qaId와 qaIds 중 하나만 저장한다.
+// ERD 상세 명세서 3.6 IDEMPOTENCY. qaId와 qaIds 중 하나만 저장한다. ask_study가 처리 중인 키에는 둘 다 없다.
 @DynamoDbBean
 public class IdempotencyItem {
 
@@ -23,6 +23,10 @@ public class IdempotencyItem {
 	private String key;
 	private String qaId;
 	private List<String> qaIds;
+	// 아래 세 속성은 ask_study만 쓴다.
+	private String questionHash;
+	private String ownerToken;
+	private List<String> sources;
 	// TTL 속성. Number(epoch seconds)
 	private Long expiresAt;
 
@@ -47,6 +51,25 @@ public class IdempotencyItem {
 		}
 		IdempotencyItem item = base(userId, key, createdAt);
 		item.qaIds = List.copyOf(qaIds);
+		return item;
+	}
+
+	// ask_study의 선점. 서버가 중간에 멈춰도 다시 시도할 수 있게 lease만큼만 유효하다.
+	public static IdempotencyItem forAskClaim(String userId, String key, String questionHash, String ownerToken,
+			Instant createdAt, Duration lease) {
+		IdempotencyItem item = base(userId, key, createdAt);
+		item.questionHash = questionHash;
+		item.ownerToken = ownerToken;
+		item.expiresAt = createdAt.plus(lease).getEpochSecond();
+		return item;
+	}
+
+	// ask_study의 완료 결과. 재시도 응답에 필요한 sources를 함께 저장한다.
+	public static IdempotencyItem forAskResult(String userId, String key, String questionHash, String qaId,
+			List<String> sources, Instant createdAt) {
+		IdempotencyItem item = forSingle(userId, key, qaId, createdAt);
+		item.questionHash = questionHash;
+		item.sources = List.copyOf(sources);
 		return item;
 	}
 
@@ -110,6 +133,30 @@ public class IdempotencyItem {
 
 	public void setQaIds(List<String> qaIds) {
 		this.qaIds = qaIds;
+	}
+
+	public String getQuestionHash() {
+		return questionHash;
+	}
+
+	public void setQuestionHash(String questionHash) {
+		this.questionHash = questionHash;
+	}
+
+	public String getOwnerToken() {
+		return ownerToken;
+	}
+
+	public void setOwnerToken(String ownerToken) {
+		this.ownerToken = ownerToken;
+	}
+
+	public List<String> getSources() {
+		return sources;
+	}
+
+	public void setSources(List<String> sources) {
+		this.sources = sources;
 	}
 
 	public Long getExpiresAt() {
