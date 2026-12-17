@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import com.asbg.awsstudymcp.common.ApiException;
 import com.asbg.awsstudymcp.common.CommonErrorCode;
@@ -166,7 +167,9 @@ class DynamoDbAskStudyPersistenceTest {
 	}
 
 	private AskStudyService.Response save(Instant now, String question, String key, Supplier<GeneratedQa> generate) {
-		return new DynamoDbAskStudyPersistence(dynamoDb, table, repository(), publisher,
+		var provider = new StaticListableBeanFactory(Map.of("publisher", publisher))
+			.getBeanProvider(IndexingPublisher.class);
+		return new DynamoDbAskStudyPersistence(dynamoDb, table, repository(), provider,
 				Clock.fixed(now, ZoneOffset.UTC)).save(user, question, key, generate);
 	}
 

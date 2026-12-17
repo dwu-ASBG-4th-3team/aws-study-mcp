@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
@@ -59,21 +60,21 @@ public class DynamoDbAskStudyPersistence implements AskStudyPersistence {
 	private final DynamoDbClient client;
 	private final DynamoDbTable<QaItem> table;
 	private final QaRepository qaRepository;
-	private final IndexingPublisher publisher;
+	private final ObjectProvider<IndexingPublisher> publisherProvider;
 	private final Clock clock;
 
 	@Autowired
 	public DynamoDbAskStudyPersistence(DynamoDbClient client, DynamoDbTable<QaItem> table,
-			QaRepository qaRepository, IndexingPublisher publisher) {
-		this(client, table, qaRepository, publisher, Clock.systemUTC());
+			QaRepository qaRepository, ObjectProvider<IndexingPublisher> publisherProvider) {
+		this(client, table, qaRepository, publisherProvider, Clock.systemUTC());
 	}
 
 	DynamoDbAskStudyPersistence(DynamoDbClient client, DynamoDbTable<QaItem> table, QaRepository qaRepository,
-			IndexingPublisher publisher, Clock clock) {
+			ObjectProvider<IndexingPublisher> publisherProvider, Clock clock) {
 		this.client = client;
 		this.table = table;
 		this.qaRepository = qaRepository;
-		this.publisher = publisher;
+		this.publisherProvider = publisherProvider;
 		this.clock = clock;
 	}
 
@@ -84,7 +85,7 @@ public class DynamoDbAskStudyPersistence implements AskStudyPersistence {
 			GeneratedQa generated = generate.get();
 			QaItem record = toItem(userId, question, generated, clock.instant());
 			qaRepository.save(record);
-			publisher.upsert(userId, record.getQaId());
+			publish(userId, record.getQaId());
 			return response(record, generated.sources());
 		}
 
@@ -165,8 +166,22 @@ public class DynamoDbAskStudyPersistence implements AskStudyPersistence {
 				backOff(attempt);
 			}
 		}
-		publisher.upsert(userId, record.getQaId());
+		publish(userId, record.getQaId());
 		return response;
+	}
+
+	// 저장은 이미 끝났으므로 빈이 없거나 발행이 실패해도 요청은 성공이다.
+	private void publish(String userId, String qaId) {
+		IndexingPublisher publisher = publisherProvider.getIfAvailable();
+		if (publisher == null) {
+			return;
+		}
+		try {
+			publisher.upsert(userId, qaId);
+		}
+		catch (RuntimeException e) {
+			log.warn("인덱싱 발행 실패: qaId={}", qaId, e);
+		}
 	}
 
 	// 유효한 레코드가 없을 때만 선점한다. 만료된 레코드는 TTL 삭제 전이라도 덮어쓴다.

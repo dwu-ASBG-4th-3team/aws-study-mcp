@@ -43,6 +43,7 @@ public class QaTools {
 	@McpTool(name = "save_qa", description = """
 			AWS 학습 중 나눈 질문과 답변을 사용자의 학습 노트에 저장한다.
 			AWS 자격증(CLF) 관련 질문에 답한 직후, 사용자가 원하면 호출한다.
+			ask_study로 받은 답변은 이미 저장되었으므로 다시 저장하지 않는다.
 			저장 결과로 qaId를 돌려주며, 이후 rate_answer와 delete_qa에 이 qaId를 쓴다.
 			domain은 가능하면 반드시 분류하고, 어느 영역인지 정말 판단하기 어려울 때만 생략한다.
 			저장할 때마다 새 UUID를 idempotencyKey로 보낸다. 응답을 받지 못해 같은 저장을 다시 시도할 때만 \
