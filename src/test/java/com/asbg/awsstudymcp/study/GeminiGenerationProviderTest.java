@@ -133,6 +133,13 @@ class GeminiGenerationProviderTest {
             provider.generate("private-instruction", "private-question");
 
             assertEquals(2, appender.list.size());
+            var count = appender.list.getFirst();
+            var countFields = new java.util.HashMap<String, Object>();
+            count.getKeyValuePairs().forEach(pair -> countFields.put(pair.key, pair.value));
+            assertEquals("countTokens", countFields.get("operation"));
+            assertEquals(12L, countFields.get("countedInputTokens"));
+            assertFalse(countFields.containsKey("inputTokens"));
+
             var generation = appender.list.getLast();
             var fields = new java.util.HashMap<String, Object>();
             generation.getKeyValuePairs().forEach(pair -> fields.put(pair.key, pair.value));
@@ -143,7 +150,7 @@ class GeminiGenerationProviderTest {
             assertEquals(3L, fields.get("thinkingTokens"));
             assertEquals(20L, fields.get("totalTokens"));
             assertTrue((Long) fields.get("durationMs") >= 0);
-            String logged = generation.getFormattedMessage() + fields;
+            String logged = count.getFormattedMessage() + countFields + generation.getFormattedMessage() + fields;
             for (String secret : java.util.List.of("test-secret-key", "private-instruction", "private-question", "private-answer")) {
                 assertFalse(logged.contains(secret));
             }

@@ -164,6 +164,12 @@ public class GeminiGenerationProvider implements GenerationProvider {
         if (errorCode != null) {
             event.addKeyValue("errorCode", errorCode);
         }
+        if (response != null && "countTokens".equals(operation)) {
+            JsonNode count = response.path("totalTokens");
+            if (count.isIntegralNumber() && count.canConvertToLong() && count.asLong() >= 0) {
+                event.addKeyValue("countedInputTokens", count.asLong());
+            }
+        }
         if (response != null && "generateContent".equals(operation)) {
             JsonNode usage = response.path("usageMetadata");
             var tokenFields = Map.of("promptTokenCount", "inputTokens",
