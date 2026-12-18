@@ -109,7 +109,7 @@ public class DynamoDbRecordedStudyPersistence implements RecordedStudyPersistenc
 
 		var items = new ArrayList<TransactWriteItem>();
 		items.add(checkpointUpdate(userId, sessionId, batch));
-		items.add(keyPut(IdempotencyItem.forBatch(userId, idempotencyKey, qaIds, now), now));
+		items.add(keyPut(IdempotencyItem.forBatch(userId, idempotencyKey, qaIds, sessionId, now), now));
 		records.forEach(record -> items.add(qaPut(record)));
 
 		for (int attempt = 1;; attempt++) {
@@ -145,6 +145,10 @@ public class DynamoDbRecordedStudyPersistence implements RecordedStudyPersistenc
 	private List<String> previousResult(String userId, String sessionId, IdempotencyItem used) {
 		if (used.getQaIds() == null) {
 			throw new ApiException(CommonErrorCode.CONFLICT, "이 idempotencyKey는 다른 종류의 저장 요청에 이미 사용되었습니다.");
+		}
+		// 키에 출처 세션이 있으면 QA가 삭제됐어도 먼저 비교한다. 없는 레코드는 아래에서 저장된 QA의 출처를 비교한다.
+		if (used.getSessionId() != null && !used.getSessionId().equals(sessionId)) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "이 idempotencyKey는 다른 세션의 저장 요청에 이미 사용되었습니다.");
 		}
 		// 세션이 삭제됐어도 결과를 돌려줘야 하므로 세션이 아니라 저장된 QA의 출처를 비교한다.
 		Map<String, QaItem> saved = qaRepository.findAll(userId, used.getQaIds())

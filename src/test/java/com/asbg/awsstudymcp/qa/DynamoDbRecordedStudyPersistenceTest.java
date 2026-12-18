@@ -111,7 +111,8 @@ class DynamoDbRecordedStudyPersistenceTest {
 		assertThat(repository().findPage(user, Domain.TECH, null, 10).items()).hasSize(3);
 
 		Map<String, AttributeValue> key = item(user, Keys.idempotencySk("key-1"));
-		assertThat(key).containsOnlyKeys("PK", "SK", "userId", "key", "qaIds", "expiresAt");
+		assertThat(key).containsOnlyKeys("PK", "SK", "userId", "key", "qaIds", "sessionId", "expiresAt");
+		assertThat(key.get("sessionId").s()).isEqualTo(sessionId);
 		assertThat(key.get("qaIds").l()).extracting(AttributeValue::s).containsExactlyElementsOf(qaIds);
 		assertThat(key.get("expiresAt").n()).isEqualTo(String.valueOf(EXPIRES_AT));
 
@@ -152,6 +153,18 @@ class DynamoDbRecordedStudyPersistenceTest {
 		save(sessionId, "key-1", () -> batch(null, "m1", "S3"));
 
 		assertError(() -> save(other, "key-1", mustNotPrepare()), CommonErrorCode.CONFLICT);
+	}
+
+	// 모든 QA가 삭제돼도 다른 세션이 쓴 키는 QA_002가 아니라 409다.
+	@Test
+	void sameKeyWithOtherSessionConflictsEvenAfterAllQaDeleted() {
+		String sessionId = session(user);
+		String other = session(user);
+		List<String> qaIds = save(sessionId, "key-1", () -> batch(null, "m1", "S3"));
+		repository().delete(user, qaIds.getFirst());
+
+		assertError(() -> save(other, "key-1", mustNotPrepare()), CommonErrorCode.CONFLICT);
+		assertError(() -> save(sessionId, "key-1", mustNotPrepare()), QaErrorCode.IDEMPOTENT_QA_DELETED);
 	}
 
 	@Test

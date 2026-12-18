@@ -23,6 +23,8 @@ public class IdempotencyItem {
 	private String key;
 	private String qaId;
 	private List<String> qaIds;
+	// 기록으로 저장 전용. 이 키를 처음 사용한 출처 세션
+	private String sessionId;
 	// 아래 세 속성은 ask_study만 쓴다.
 	private String questionHash;
 	private String ownerToken;
@@ -51,6 +53,14 @@ public class IdempotencyItem {
 		}
 		IdempotencyItem item = base(userId, key, createdAt);
 		item.qaIds = List.copyOf(qaIds);
+		return item;
+	}
+
+	// QA가 모두 삭제된 뒤에도 다른 세션의 재사용을 구분할 수 있게 출처 세션을 함께 저장한다.
+	public static IdempotencyItem forBatch(String userId, String key, List<String> qaIds, String sessionId,
+			Instant createdAt) {
+		IdempotencyItem item = forBatch(userId, key, qaIds, createdAt);
+		item.sessionId = sessionId;
 		return item;
 	}
 
@@ -133,6 +143,14 @@ public class IdempotencyItem {
 
 	public void setQaIds(List<String> qaIds) {
 		this.qaIds = qaIds;
+	}
+
+	public String getSessionId() {
+		return sessionId;
+	}
+
+	public void setSessionId(String sessionId) {
+		this.sessionId = sessionId;
 	}
 
 	public String getQuestionHash() {

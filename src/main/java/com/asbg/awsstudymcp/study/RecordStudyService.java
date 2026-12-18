@@ -28,6 +28,8 @@ public class RecordStudyService {
 	// 팀 명세에서 검토 중인 초기값이다.
 	static final int DEFAULT_MAX_INPUT_LENGTH = 16_000;
 	static final int DEFAULT_MAX_RECORDS = 5;
+	// 트랜잭션 한도 100개에서 세션 갱신과 멱등성 저장 2개를 뺀 값
+	static final int MAX_RECORDS_LIMIT = 98;
 
 	private static final String PROMPT = """
 		AWS CLF 학습 대화를 주제별 복습 기록으로 요약한다.
@@ -69,6 +71,9 @@ public class RecordStudyService {
 			@Value("${STUDY_RECORD_MAX_RECORDS:5}") int maxRecords) {
 		if (maxInputLength < 1 || maxRecords < 1) {
 			throw new IllegalArgumentException("기록 저장 한도는 양수여야 합니다.");
+		}
+		if (maxRecords > MAX_RECORDS_LIMIT) {
+			throw new IllegalArgumentException("한 번에 저장할 기록은 " + MAX_RECORDS_LIMIT + "개 이하여야 합니다.");
 		}
 		this.messages = messages;
 		this.generation = generation;

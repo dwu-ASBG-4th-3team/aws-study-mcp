@@ -443,6 +443,7 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 | 멱등성 키 | `key` | String | 복합 PK, 필수 | 요청의 `idempotencyKey` |
 | Q&A ID | `qaId` | String | FK, 선택 | 단일 QA 저장 요청의 결과 ID |
 | Q&A ID 목록 | `qaIds` | List of String | 선택 | 기록으로 저장 요청으로 생성된 QA ID 목록 |
+| 출처 세션 ID | `sessionId` | String | 선택 | 기록으로 저장 전용. 키를 처음 사용한 세션. QA가 삭제된 뒤에도 다른 세션의 재사용을 409로 구분 |
 | 질문 해시 | `questionHash` | String | 선택 | `ask_study` 전용. 앞뒤 공백을 제거한 질문의 SHA-256 |
 | 선점 토큰 | `ownerToken` | String | 선택 | `ask_study`가 처리 중인 동안에만 저장 |
 | 인용 기록 목록 | `sources` | List of String | 선택 | `ask_study` 전용. 재시도 응답에 사용 |
