@@ -200,7 +200,7 @@ QA는 세션 대화와 분리된 학습 기록이며, `sessionId`는 기록이 �
 - 대표 태그는 소문자 변환 및 공백 정규화 후 저장한다.
 - 최초 저장 시 `embeddingStatus`는 `PENDING`으로 설정한다.
 - G1 인덱싱 기능 도입 후 기존 활성 QA 중 `PENDING` 항목을 일괄 인덱싱한다.
-- 백필 대상은 `embeddingStatus != COMPLETED`, `embeddingModel != 현재 모델` 또는 `indexedVersion != version`인 QA다(처리 중인 항목을 피하려고 `updatedAt`이 10분 이상 지난 것만). 임베딩 모델을 바꿀 때는 새 벡터 인덱스에 백필한다.
+- 백필 대상은 `embeddingModel != 현재 모델`인 QA 전체, 그리고 `embeddingStatus != COMPLETED` 또는 `indexedVersion != version`이면서 `updatedAt`이 10분 이상 지난 QA다(처리 중인 항목을 피하려는 10분 조건은 모델 불일치에는 적용하지 않는다). 백필 이후 빠진 항목은 주기 재처리의 모델 불일치 조건이 다시 발행한다. 임베딩 모델을 바꿀 때는 새 벡터 인덱스에 백필한다.
 - 최신 피드백은 QA에 덮어쓰고, 변경 이력은 FEEDBACK_HISTORY에 저장한다.
 - `USER` 출처 또는 출처 URL의 호스트가 `docs.aws.amazon.com`인 경우 기존 정책에 따라 `VERIFIED`로 분류한다.
 - 그 외에는 `UNVERIFIED`로 분류한다.
@@ -599,6 +599,7 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 - Lambda는 `UPSERT`·`UPDATE_META` 메시지를 처리하기 전 DynamoDB에서 대상 QA의 현재 상태를 조회한다.
 - 대상 QA가 존재하지 않는 경우 임베딩 생성 및 벡터 저장을 수행하지 않는다.
 - Lambda는 처음 읽은 QA의 `version`(이하 `:v`)을 기억하고, 인덱싱 상태를 갱신할 때 `attribute_exists(PK) AND version = :v`를 조건으로 건다.
+- `PROCESSING` 기록 전에, 처음 읽은 QA가 이미 같은 버전·같은 모델로 완료(`embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = 현재 모델`)되었으면 아무것도 하지 않고 메시지를 성공으로 처리한다. `PROCESSING` 기록 조건에도 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`를 걸어, 중복 작업이 완료 상태를 `PROCESSING`(이후 `FAILED`)으로 되돌리지 않게 한다. 조건이 실패하면 아래 `FAILED` 조건 실패와 같이 QA를 다시 읽어 원인을 구분한다.
 - `version` 충돌은 오류 재시도와 구분한다. 조건이 `version` 불일치로 실패하면 같은 실행 안에서 QA를 다시 읽어 처음부터 다시 처리한다(최대 3회). 메시지를 실패로 반환하지 않으므로, 처리 중 이해도 평가가 들어와도 SQS 수신 횟수가 늘지 않고 DLQ로 가지 않는다. 3회 모두 충돌할 때만 실패로 반환한다.
 - 완료를 기록할 때는 `COMPLETED`와 함께 `embeddingModel = 현재 모델`, `indexedAt`, `indexedVersion = :v`를 기록한다. 현재 내용으로 완료되었는지는 `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`로 판단한다. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료로 보지 않는다.
 - 최종 실패로 `FAILED`를 기록할 때는 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`를 조건으로 건다. 조건이 실패하면 QA를 다시 읽어 원인을 구분한다.

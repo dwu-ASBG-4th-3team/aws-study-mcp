@@ -63,7 +63,9 @@ flowchart LR
 
 **Lambda 처리**
 1. DynamoDB `GetItem`(강한 일관성 읽기). 없으면 → `DeleteVectors` 후 종료 (이미 삭제된 QA). 읽은 `version`을 `:v`로 기억
-2. `embeddingStatus=PROCESSING` 기록 (조건 `attribute_exists(PK) AND version = :v`)
+2. 이미 같은 버전·같은 모델로 완료(`COMPLETED`이고 `indexedVersion = :v`, `embeddingModel = 현재 모델`)됐으면 → 아무것도 하지 않고 성공 처리, 종료 (중복 메시지)
+   - 아니면 `embeddingStatus=PROCESSING` 기록. 조건 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`
+   - 조건이 실패하면 6-1의 `FAILED` 조건 실패와 같이 다시 읽어 구분 (QA 없음 → 벡터 삭제 / 같은 버전·모델로 완료 → 성공 처리 / 그 외 → 1부터 다시 처리)
 3. `EmbeddingProvider.embedDocument(도메인 영어 이름, question)` — QA 1건씩 호출
 4. `PutVectors` (key=`qaId`, 메타데이터에 `qaVersion = :v` 포함. [search-api.md 9절](search-api.md#9-벡터-메타데이터-인덱스-qa-index-gemini-v1))
 5. DynamoDB 다시 확인(강한 일관성 읽기)
@@ -86,7 +88,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 2. `GetVectors`(`returnData=true`)로 기존 벡터 조회
    - 벡터가 없으면(인덱싱 전이거나 UPSERT 발행 실패) UPSERT와 같이 현재 내용으로 임베딩해 저장합니다. 처리 후 활성 QA는 항상 벡터를 가집니다.
    - 벡터의 모델이 현재 모델과 다르면 UPSERT와 같이 다시 임베딩
-3. 같은 벡터 값 + DynamoDB의 현재 `latestFeedback`·`verification`·`qaVersion`으로 `PutVectors`
+3. 같은 벡터 값 + [search-api.md 9절](search-api.md#9-벡터-메타데이터-인덱스-qa-index-gemini-v1)의 **전체 메타데이터**로 `PutVectors`. `PutVectors`는 같은 key의 벡터를 통째로 덮어쓰므로, 바뀐 값만 넣으면 `userId`·`domain` 등이 사라져 검색에서 빠집니다. 모든 값(`userId`, `domain`, `latestFeedback`, `verification`, `createdAt`, `questionPreview`, `qaVersion = :v`)은 1단계에서 읽은 DynamoDB 현재 값으로 채웁니다.
 4. UPSERT 5·6단계와 같이 다시 확인하고 `COMPLETED`·`indexedVersion` 기록 (version 충돌도 같은 방식)
 
 이벤트에 피드백 값을 싣지 않고 DynamoDB에서 읽기 때문에, 평가를 빠르게 여러 번 바꿔 이벤트 순서가 뒤집혀도 마지막 값이 남습니다.
@@ -136,6 +138,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | 발행 누락 | `PENDING` 또는 `PROCESSING`이고 `updatedAt`이 10분 이상 지남 |
 | 실패 | `FAILED`이고 `embeddingAttempts < 5` |
 | 메타데이터 반영 누락 | `COMPLETED`이지만 `indexedVersion != version`이고 `updatedAt`이 10분 이상 지남 (평가 후 `UPDATE_META` 발행 실패 등) |
+| 모델 불일치 | `COMPLETED`이지만 `embeddingModel != 현재 모델` (모델 전환 백필에서 빠진 QA). `updatedAt` 조건 없음 |
 
 - 재처리할 때마다 `embeddingAttempts`를 1 올립니다. 5가 되면(`embeddingAttempts >= 5`) 자동 재처리를 멈추고 알람(CloudWatch) 대상으로 둡니다.
 - 대상 찾기: GSI2를 없앴으므로 처음에는 `Scan` + 필터로 찾습니다(G1 데이터 규모에서는 비용 무시 가능). ⚠️ 데이터가 늘면 미완료 QA에만 값을 넣는 sparse GSI로 바꿉니다.
@@ -184,7 +187,7 @@ SQS 재전달·DLQ 재드라이브에만 의존하면 복구 시간을 보장할
 G0에서 인덱싱 없이 저장된 QA, 그리고 모델·차원을 바꿀 때 씁니다. **별도 경로를 만들지 않고 같은 큐에 `UPSERT`를 넣습니다.** 처리 속도는 6-2의 최대 동시 실행 수로 제한되어 Gemini 호출 한도를 넘지 않습니다.
 
 1. `Scan` (`SK begins_with "QA#"`) — MESSAGE·SESSION은 제외
-2. 대상: `embeddingStatus != COMPLETED`, `embeddingModel != 현재 모델` 또는 `indexedVersion != version` (`updatedAt`이 10분 이상 지난 것만)
+2. 대상: `embeddingModel != 현재 모델`인 QA 전체 + `embeddingStatus != COMPLETED` 또는 `indexedVersion != version`이면서 `updatedAt`이 10분 이상 지난 QA. 모델 불일치에는 10분 조건을 걸지 않으며, 그래도 빠진 항목은 6-3의 "모델 불일치"가 다시 발행합니다.
 3. `SendMessageBatch`(10건씩)로 `UPSERT` 발행
 4. 끝나면 `COMPLETED` 개수와 전체 QA 개수 비교, `FAILED`는 6-3 재처리에 맡김
 
