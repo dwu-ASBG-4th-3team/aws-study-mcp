@@ -14,6 +14,11 @@ spring:
           save_qa로 기록할지 물어보세요. 기록한 Q&A의 이해도는 rate_answer로 남깁니다.
 
 app:
+  study:
+    mcp:
+      enabled: ${APP_STUDY_MCP_ENABLED:false}
+  analytics:
+    bucket: ${ANALYTICS_S3_BUCKET:}
   auth:
     cognito:
       issuer-uri: ${COGNITO_ISSUER_URI:https://cognito-idp.ap-northeast-2.amazonaws.com/ap-northeast-2_7ivw5PWWi}
@@ -24,6 +29,9 @@ app:
     # 값이 없으면 기동에 실패한다.
     table-name: ${DYNAMODB_TABLE_NAME:}
     region: ${AWS_REGION:}
+  indexing:
+    # 값이 없으면 인덱싱 이벤트를 발행하지 않고 로그만 남긴다 (IndexingConfig). 리전은 app.dynamodb.region을 쓴다.
+    queue-url: ${INDEXING_QUEUE_URL:}
   gemini:
     embedding:
       # 키가 없으면 임베딩 빈을 만들지 않는다 (GeminiEmbeddingConfig).
@@ -32,6 +40,12 @@ app:
       dimension: ${GEMINI_EMBEDDING_DIM:768}
       # 호출 한 번 전체의 제한시간 (예: 10s)
       timeout: ${GEMINI_EMBEDDING_TIMEOUT:10s}
+  search:
+    # 의미 검색 벡터 인덱스 (docs/search-api.md)
+    vector-bucket: ${S3_VECTORS_BUCKET:clf-qa-vectors-dev}
+    vector-index: ${S3_VECTORS_INDEX:qa-index-gemini-v1}
+    # 이 값보다 유사도가 낮은 결과는 버린다. 평가 질문셋으로 정하기 전까지 0(필터 없음)
+    min-similarity: ${SEARCH_MIN_SIMILARITY:0}
 
 server:
   port: ${PORT:8080}
@@ -43,12 +57,15 @@ logging:
     format:
       console: logstash
 
-# API 문서는 local 프로필에서만 켠다. (application-local.yml)
+# API 문서는 로그인 없이 공개한다: /api/swagger-ui.html
+# CloudFront가 백엔드로 넘기는 /api 아래에 둔다. 경로를 바꾸면 BearerAuthFilter의 공개 경로도 함께 바꾼다.
 springdoc:
   api-docs:
-    enabled: false
+    enabled: true
+    path: /api/v3/api-docs
   swagger-ui:
-    enabled: false
+    enabled: true
+    path: /api/swagger-ui.html
   paths-to-match: /api/**
   # 전역 예외 처리의 응답이 모든 API에 임의로 붙지 않게 한다.
   override-with-generic-response: false

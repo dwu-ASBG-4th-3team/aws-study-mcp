@@ -86,6 +86,31 @@ class GeminiGenerationProviderTest {
     }
 
     @Test
+    void rejectsOverlappingGenerationAndReleasesSlotAfterFailure() {
+        var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
+        var server = MockRestServiceServer.bindTo(builder).build();
+        var provider = new GeminiGenerationProvider(builder.build(), "test-key", "gemini-3.5-flash-lite",
+                100, 100, 1);
+        String modelUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite";
+        var tokenResponse = withSuccess("{\"totalTokens\":20}", MediaType.APPLICATION_JSON);
+        server.expect(requestTo(modelUrl + ":countTokens")).andRespond(tokenResponse);
+        server.expect(requestTo(modelUrl + ":generateContent")).andRespond(request -> {
+            var overlapping = assertThrows(GenerationException.class, () -> provider.generate("system", "overlap"));
+            assertEquals(GenerationException.Code.AI_RATE_LIMITED, overlapping.getCode());
+            return withStatus(HttpStatus.FORBIDDEN).createResponse(request);
+        });
+        server.expect(requestTo(modelUrl + ":countTokens")).andRespond(tokenResponse);
+        server.expect(requestTo(modelUrl + ":generateContent")).andRespond(withSuccess("""
+                {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{}"}]}}]}
+                """, MediaType.APPLICATION_JSON));
+
+        var failure = assertThrows(GenerationException.class, () -> provider.generate("system", "first"));
+        assertEquals(GenerationException.Code.AI_GENERATION_FAILED, failure.getCode());
+        assertEquals("{}", provider.generate("system", "next"));
+        server.verify();
+    }
+
+    @Test
     void logsUsageWithoutLoggingPromptKeyOrGeneratedText() {
         var logger = (Logger) LoggerFactory.getLogger(GeminiGenerationProvider.class);
         var appender = new ListAppender<ILoggingEvent>();

@@ -1,6 +1,7 @@
 package com.asbg.awsstudymcp.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,6 +15,7 @@ import com.asbg.awsstudymcp.qa.QaItem;
 import com.asbg.awsstudymcp.qa.QaService;
 import com.asbg.awsstudymcp.qa.enums.Domain;
 import com.asbg.awsstudymcp.qa.enums.Rating;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import com.asbg.awsstudymcp.support.LocalDynamoDb;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -37,7 +39,7 @@ class QaToolsSaveTest {
 		var enhanced = DynamoDbEnhancedClient.builder().dynamoDbClient(dynamoDb).build();
 		var table = enhanced.table("qa-tools-test", TableSchema.fromBean(QaItem.class));
 		LocalDynamoDb.createTable(table);
-		service = new QaService(new DynamoDbQaRepository(enhanced, dynamoDb, table));
+		service = new QaService(new DynamoDbQaRepository(enhanced, dynamoDb, table), mock(IndexingPublisher.class));
 	}
 
 	@Test

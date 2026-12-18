@@ -42,9 +42,14 @@ public interface AskStudyService {
 			}
 			question = question.strip();
 
-			if (idempotencyKey != null && (idempotencyKey.isEmpty()
-					|| idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH
-					|| idempotencyKey.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c)))) {
+			if (idempotencyKey != null) {
+				requireValidIdempotencyKey(idempotencyKey);
+			}
+		}
+
+		static void requireValidIdempotencyKey(String idempotencyKey) {
+			if (idempotencyKey.isEmpty() || idempotencyKey.length() > MAX_IDEMPOTENCY_KEY_LENGTH
+					|| idempotencyKey.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
 				throw new ApiException(CommonErrorCode.VALIDATION_FAILED,
 						"idempotencyKey는 공백 없이 1~" + MAX_IDEMPOTENCY_KEY_LENGTH + "자여야 합니다.");
 			}

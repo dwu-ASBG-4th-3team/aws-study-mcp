@@ -307,8 +307,8 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 | 메시지 ID | `messageId` | String | PK, 필수 | ULID |
 | 사용자 ID | `userId` | String | FK, 필수 | `USER.userId` 직접 참조 |
 | 세션 ID | `sessionId` | String | FK, 필수 | `SESSION.sessionId` 참조 |
-| 질문 | `question` | String | 필수 | 사용자 질문 |
-| 답변 | `answer` | String | 필수 | AI 답변 |
+| 질문 | `question` | String | 필수 | 사용자 질문, 앞뒤 공백 제거 후 최대 2,000자 |
+| 답변 | `answer` | String | 필수 | AI 답변, 앞뒤 공백 제거 후 최대 20,000자 |
 | 참고 기록 수 | `referenceCount` | Number | 필수, 기본값 0 | 답변 생성 시 참고한 과거 기록 개수(생성 당시 기준) |
 | 참고 기록 ID 목록 | `referenceQaIds` | List of String | 선택, 기본값 `[]` | 답변 생성 시 실제 문맥에 포함한 과거 QA ID 목록 |
 | 생성 일시 | `createdAt` | String | 필수 | UTC, ISO 8601 |
@@ -358,7 +358,7 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 - 인증된 사용자의 PK에서 SK가 `MSG#{sessionId}#`으로 시작하는 레코드를 Query한다.
 - 조회 전 해당 세션의 존재 여부 및 사용자 소유권을 검증한다.
 - 세션별 대화 조회에는 별도의 GSI를 사용하지 않는다.
-- 전체 세션 대화는 MESSAGE ID 기준 오름차순으로 조회하여 이전 대화부터 순서대로 반환한다.
+- 세션 상세 조회는 커서 페이징을 적용한다. 커서가 없으면 최신 MESSAGE부터 `limit`개(기본 20, 1~50)를 강한 일관성·내림차순으로 조회하고, 다음 커서는 그보다 이전 대화를 가리킨다. 한 페이지 안에서는 MESSAGE ID 기준 오름차순(이전 대화부터)으로 반환한다.
 - AI 입력 문맥에 사용할 최근 MESSAGE는 강한 일관성을 적용하여 내림차순으로 최대 5개 조회한 후 시간순으로 재정렬한다.
 - `lastRecordedMessageId` 이후의 MESSAGE 조회에는 해당 ID를 기준으로 SK 범위 조회를 적용한다.
 - MESSAGE 조회 시 QA의 존재 여부는 조회 조건으로 사용하지 않는다.
@@ -626,6 +626,8 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 - Athena는 Glue Data Catalog의 메타데이터를 참조하여 S3의 Export 데이터를 직접 조회한다.
 - 별도의 Glue ETL Job은 사용하지 않는다.
 - 학습 분석은 삭제되지 않은 QA 레코드를 대상으로 수행한다.
+- INT-005 사용자 식별과 QA 집계는 구분한다. Export에 `USER#` 파티션이 남아 있다면 QA가 0건이어도 사용자를 식별할 수 있다. QA 외의 행은 질문 수에 포함하지 않는다.
+- 단건 QA의 물리 삭제로 사용자 파티션의 마지막 행까지 사라지면 현재 Export만으로는 해당 사용자를 식별할 수 없다. 이 경우 과거 `latest.json`이 남을 수 있다. 0건 결과로 갱신할 대상 명단의 공급원과 전체 삭제 사용자 제외 규칙은 미확정이다. [재현 및 제약](../analytics/README.md)
 - SESSION, MESSAGE, FEEDBACK_HISTORY, IDEMPOTENCY는 학습 분석의 직접적인 집계 대상에서 제외한다.
 - `EXTERNAL_AI`, `USER`, `INTERNAL_AI` 출처의 활성 QA를 학습 분석 대상에 포함한다.
 - 웹 AI 대화만 진행하고 "기록으로 저장"을 수행하지 않은 경우 해당 MESSAGE는 학습 분석에 반영하지 않는다.

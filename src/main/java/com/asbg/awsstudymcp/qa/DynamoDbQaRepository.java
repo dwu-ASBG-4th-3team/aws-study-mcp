@@ -3,6 +3,7 @@ package com.asbg.awsstudymcp.qa;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -155,6 +156,25 @@ public class DynamoDbQaRepository implements QaRepository {
 	public Optional<QaItem> find(String userId, String qaId) {
 		Key key = key(userId, qaId);
 		return Optional.ofNullable(table.getItem(r -> r.key(key).consistentRead(true)));
+	}
+
+	@Override
+	public List<QaItem> findAll(String userId, Collection<String> qaIds) {
+		List<String> ids = qaIds.stream().distinct().toList();
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		if (ids.size() > 100) {
+			throw new IllegalArgumentException("BatchGetItem은 한 번에 100개까지 읽을 수 있다: " + ids.size());
+		}
+		ReadBatch.Builder<QaItem> batch = ReadBatch.builder(QaItem.class).mappedTableResource(table);
+		for (String qaId : ids) {
+			Key key = key(userId, qaId);
+			// 방금 삭제된 기록이 다시 보이지 않게 강한 일관성으로 읽는다.
+			batch.addGetItem(r -> r.key(key).consistentRead(true));
+		}
+		// 처리되지 않은 키는 Enhanced Client가 다음 페이지로 다시 요청한다.
+		return enhancedClient.batchGetItem(r -> r.addReadBatch(batch.build())).resultsForTable(table).stream().toList();
 	}
 
 	@Override

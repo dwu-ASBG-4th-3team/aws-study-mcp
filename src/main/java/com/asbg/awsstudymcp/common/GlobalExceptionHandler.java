@@ -31,7 +31,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	public ResponseEntity<Object> handleGeneration(GenerationException e) {
 		CommonErrorCode code = switch (e.getCode()) {
 			case AI_RATE_LIMITED -> CommonErrorCode.RATE_LIMITED;
-			case AI_GENERATION_FAILED -> CommonErrorCode.INTERNAL_ERROR;
+			case AI_GENERATION_FAILED, AI_INPUT_TOO_LARGE -> CommonErrorCode.INTERNAL_ERROR;
 		};
 		return response(HttpStatusCode.valueOf(code.httpStatus()), new HttpHeaders(), code.code(), code.message());
 	}
