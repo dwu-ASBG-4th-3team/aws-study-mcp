@@ -90,3 +90,83 @@ isSuccess는 false이고 result는 null이다. 인증 토큰이나 분석 본문
 |500|ANALYTICS_002|저장 JSON 계약 위반, 사용자 불일치|
 |503|ANALYTICS_003|일시적 오류 또는 호출 제한 재시도 소진|
 |504|ANALYTICS_004|조회 제한 시간 초과|
+
+## Gate A2 실제 배포 환경 검증
+
+2026-12-18 KST에 Postman으로 Cognito OAuth 2.0 Access Token을 사용해 배포된 API를 호출했다.
+권한 수정 후 최종 **12건 모두 통과**했다. INT-006을 통한 실제 S3 조회와 REST-006·007의 미생성, 정상 분석, 정상 0건 응답을 확인했다.
+
+| 항목 | 검증 환경 |
+|---|---|
+| AWS 리전 | `ap-northeast-2` |
+| API Base URL | `https://d2wpgxbf6jk67.cloudfront.net` |
+| ECS Cluster / Service | `clfqa-dev-cluster` / `clfqa-dev-mcp` |
+| 검증 당시 Task Definition | `clfqa-dev-mcp:17` |
+| ECS Task Role | `clfqa-dev-mcp-task-role` |
+| S3 버킷 | `clfqa-dev-analytics-asbg4` |
+| 객체 키 | `results/users/{userId}/latest.json` |
+
+### 최초 오류와 권한 조치
+
+최초 REST-006 호출은 HTTP 500, `ANALYTICS_001`로 실패했다. 인증·보안 담당자가 ECS Task Role을 점검한 결과,
+분석 결과 객체를 읽는 `s3:GetObject`는 이미 있었으나 객체 미존재와 접근 거부를 구분하는 데 필요한 분석 버킷의
+`s3:ListBucket`이 누락되어 있었다. 담당자가 해당 권한을 추가하고 AWS에서 두 권한을 다시 확인했다.
+API 코드 수정이나 ECS 재배포 없이 미생성 조회와 정상 결과 조회가 성공했다.
+
+객체가 없을 때 REST API가 정상적인 미생성 응답을 반환하는 것을 확인했다. S3 내부 HTTP 404 응답은 직접 수집하지 않았다.
+
+### 권한 수정 후 Postman 측정 결과
+
+최초 오류는 아래 최종 12건에 포함하지 않았다. 응답 시간은 각 요청에서 한 번씩 측정한 값이며 평균 성능이나 부하 테스트 결과로 해석하지 않는다.
+
+| 테스트 | HTTP 상태 | 응답 시간 | 결과 |
+|---|---:|---:|---|
+| REST-006 미생성 | 200 | 802ms | PASS |
+| REST-007 미생성 전체 | 200 | 199ms | PASS |
+| REST-007 미생성 SECURITY | 200 | 80ms | PASS |
+| REST-007 잘못된 도메인 | 400 | 35ms | PASS |
+| REST-006 정상 분석 | 200 | 638ms | PASS |
+| REST-007 정상 분석 전체 | 200 | 279ms | PASS |
+| REST-007 정상 분석 SECURITY | 200 | 105ms | PASS |
+| REST-006 정상 0건 | 200 | 510ms | PASS |
+| REST-007 정상 0건 전체 | 200 | 129ms | PASS |
+| REST-007 정상 0건 SECURITY | 200 | 120ms | PASS |
+| REST-006 임시 객체 삭제 후 미생성 | 200 | 203ms | PASS |
+| REST-007 임시 객체 삭제 후 미생성 | 200 | 85ms | PASS |
+
+### 상태별 응답 확인
+
+**미생성** 요청은 HTTP 200, `COMMON_200`으로 응답했다. `analysisAvailable=false`, `analyzedAt`과 집계 수치는
+`null`, 결과 배열은 `[]`였다. REST-007에서 SECURITY를 요청하면 응답의 `domain`도 SECURITY로 유지됐다.
+
+**정상 분석**과 **정상 0건**은 각각 `test-analytics-01`, `test-analytics-empty` fixture를 복사한 뒤
+최상위 `userId`만 Cognito 테스트 계정의 sub로 변경한 임시 JSON으로 검증했다. 두 경우 모두 `analysisAvailable=true`였다.
+
+| REST-006 필드 | 정상 분석 | 정상 0건 |
+|---|---:|---:|
+| totalQuestions | 15 | 0 |
+| recentQuestions | 0 | 0 |
+| domainStats | 5개 | 기본 CLF 4개 |
+| weakTopics | 2개 | `[]` |
+| nextReviewItems | 4개 | `[]` |
+
+정상 분석에서 도메인별 집계, 복습 점수와 우선순위, 추천 질문 정렬을 확인했다.
+정상 0건에서는 네 도메인 모두 `reviewPriority=INSUFFICIENT_DATA`, `reviewScore=null`, `confusionRate=0`이었다.
+분모가 없는 기타 비율은 `null`이었다.
+
+| REST-007 조회 범위 | taggedQuestionCount | totalRepeatCount | repeatRate | repeatedTopics |
+|---|---:|---:|---:|---|
+| 정상 분석 전체 | 7 | 3 | 42.86 | SECURITY의 `iam`, TECH의 `s3` |
+| 정상 분석 SECURITY | 3 | 2 | 66.67 | `iam`만 반환, TECH의 `s3` 제외 |
+| 정상 0건 전체 및 SECURITY | 0 | 0 | `null` | `[]` |
+
+**잘못된 도메인** 요청은 예상한 HTTP 400, `COMMON_400`, `isSuccess=false`, `result=null`을 반환해 통과했다.
+
+### 임시 데이터 정리와 후속 검증
+
+검증 후 테스트 계정 전용 S3 임시 객체만 삭제했다. 두 API를 다시 호출해 모두 HTTP 200과
+`analysisAvailable=false`로 복귀한 것을 확인했다. 원본 fixture와 Cognito 테스트 계정은 유지했다.
+
+- 웹 담당자에게 API 연동 정보를 전달할 예정이다.
+- 이번 검증에는 수동으로 준비한 JSON을 사용했다. Lambda 자동 분석, 실제 QA 삭제에 따른 0건 결과 자동 생성, Scheduler 실행 및 웹 통합은 Gate A3 이후 별도로 검증한다.
+- 실제 배포 환경에서 권한 오류, 서비스 장애, 타임아웃을 강제로 재현하는 테스트는 수행하지 않았다.

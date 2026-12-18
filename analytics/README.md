@@ -40,11 +40,34 @@ python analytics/verify_export.py export.csv
 - 01은 활성 15건, 전체 3/7(42.86%), SECURITY 2/3(66.67%)이다. 02는 3건으로 평가 부족,
   empty는 0건으로 정상 결과다. AnalyticsFixtureTest는 원본 JSON을 실제 인증 필터와 Mock S3를 거쳐 두 API로 검증한다.
 
-## INT-005의 남은 결정
+## INT-005 분석 대상 확정
 
-DynamoDbQaRepository.delete는 deleteItem을 호출한다. empty의 SESSION과 MSG가 남아 있어 0건 결과를 만들 수 있지만
-마지막 파티션 행까지 사라지면 Export만으로 이전 결과의 소유자를 찾을 수 없다. 빈 입력으로 이를 재현했다.
-생성기는 선택 인수 `--previous-users eligible.txt`로 대상 sub를 한 줄씩 받을 수 있으며 대상이 주어지면
-0건 결과를 생성하는 것까지 검증했다. 이 명단은 전체 삭제·탈퇴 대상이 제외된 경우에만 사용한다.
-기존 S3 키 전체를 자동 재사용하지 않는다. 사용자 명단 공급원, 전체 삭제와 dataGeneration 정책은
-INT-005 담당자와 확정해야 한다. Lambda, Scheduler 및 AWS 쓰기는 포함하지 않는다.
+A1 CLI는 원본 fixture 재현용이다. A3 Result는 활성 QA 또는 저장 성공 이력이 확인된 사용자와 S3의 유효한 기존 결과 보유자를 합친다.
+피드백 이력과 완료된 단일 저장의 QA ID를 확인한다. 기존 Glue 스키마가 지원할 때만 세션의 마지막 기록 메시지 ID와 일괄 저장 결과의 첫 QA ID도 읽는다.
+일반 SESSION, MSG, 선점만 한 IDEM은 제외한다. 지표는 QA만 집계하고 세션 삭제 후에도 남은 QA를 포함한다.
+대상자에게 QA가 없으면 build()의 previous_users로 정상 0건을 생성한다. 최초 분석 전 모두 삭제하고 저장 근거도 남지 않은 사용자는 미생성 상태다.
+test-analytics-01, test-analytics-02, test-analytics-empty는 정확히 이 ID만 두 입력에서 제외한다.
+전체 삭제와 탈퇴는 범위 밖이다. 삭제 이력, 사용자 테이블, dataGeneration을 추가하지 않는다.
+
+콘솔 사전 점검에서 서울 리전 PITR 35일, SSE-S3와 버전 관리 비활성, 비파티션 JSON Glue 테이블,
+Athena 엔진 3과 쿼리당 100MB 제한을 확인했다. raw/snapshots/와 athena-output/는 7일 후 만료되므로
+이후 동일 배치 복구가 제한된다. results/users/ 및 batch-state/는 자동 만료되지 않는다.
+Start, Check, Result Lambda 모두 VPC 미연결로 확정했다. 별도 VPC, Subnet, Security Group 설정은 필요 없다.
+AWS 서비스 접근에 필요한 IAM 권한은 확인 대기 중이다. 검증 모드에서도 S3 목록 조회와 기존 결과 읽기 권한이 필요하다.
+배포 후 파이프라인이 정상 실행되는지 검증하고 결과를 ⑦ 웹·배포 경로 담당자에게 공유한다.
+
+## Gate A3 검증
+
+Python 3.13에서 운영 문서의 의존성을 설치한 뒤 저장소 루트에서 `python -B -m unittest discover -s analytics`를 실행한다.
+테스트는 AWS를 모의 호출한다. SQL 재검증에는 원본 Athena CSV와 fixture에서 재구성한 합성 CSV를 구분한다.
+세 함수 모두 ANALYTICS_PUBLISH=false로 유지한다. COMPLETED와 mode=validate는 검증 완료이며 게시 건수는 0이다.
+AWS에서 Start를 직접 호출하면 이 설정에서도 Export, 상태 저장, Glue 변경, Athena와 일회성 예약이 실행된다.
+같은 KST 날짜의 종료 배치는 재사용할 수 없다. 운영 게시와 정기 실행은 보류한다.
+Gate A3의 Lambda, Scheduler 예약, 게시 제한과 복구 절차는 [파이프라인 운영 문서](../docs/analytics-pipeline.md)를 참조한다.
+
+기존 Check 함수는 내부 이벤트 `{"eventType":"ANALYTICS_BATCH_RECOVERY_CHECK"}`도 처리한다.
+default 그룹의 clfqa-dev-analytics-recovery-check 반복 예약 1개를 2분 간격으로 추가할 예정이다.
+일회성 예약과 점검 전달은 최대 3회 재시도, 이벤트 수명 180초를 적용한다.
+SCHEDULER_ROLE_ARN은 `arn:aws:iam::202111353453:role/clfqa-dev-analytics-scheduler-role`이다.
+배포 전 `python analytics/inspect_batch.py <상태파일>`로 대기 여부와 복구 대상을 확인한다.
+점검은 여러 날짜와 Glue 잠금 소유자를 검사한다. 게시 모드를 바꾸지 않으며 AWS 실행은 아직 검증하지 않았다.
