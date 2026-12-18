@@ -35,16 +35,22 @@ class GeminiGenerationProviderTest {
                 GenerationException.Code.AI_GENERATION_FAILED);
     }
 
-    @Test
-    void rejectsInputOverTokenLimitWithoutCallingGeneration() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "24577, AI_INPUT_TOO_LARGE",
+            "18446744073709551616, AI_GENERATION_FAILED"
+    })
+    void rejectsOverLimitOrUnrepresentableInputCountWithoutCallingGeneration(
+            String totalTokens, GenerationException.Code expectedCode) {
         var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
         var server = MockRestServiceServer.bindTo(builder).build();
         var provider = new GeminiGenerationProvider(builder.build(), "test-key", "gemini-3.5-flash-lite");
         server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:countTokens"))
                 .andExpect(jsonPath("$.generateContentRequest.systemInstruction.parts[0].text").value("system"))
-                .andRespond(withSuccess("{\"totalTokens\": 24577}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"totalTokens\": " + totalTokens + "}", MediaType.APPLICATION_JSON));
 
-        assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+        var error = assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+        assertEquals(expectedCode, error.getCode());
         server.verify();
     }
 

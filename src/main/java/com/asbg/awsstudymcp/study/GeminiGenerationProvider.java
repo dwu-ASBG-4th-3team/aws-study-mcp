@@ -99,7 +99,7 @@ public class GeminiGenerationProvider implements GenerationProvider {
             countRequest.put("model", "models/" + modelId);
             JsonNode count = call("countTokens", Map.of("generateContentRequest", countRequest));
             JsonNode totalTokens = count == null ? null : count.path("totalTokens");
-            if (totalTokens == null || !totalTokens.isIntegralNumber() || totalTokens.asLong() < 0) {
+            if (!isValidTokenCount(totalTokens)) {
                 throw failed("Gemini 입력 토큰 수를 확인할 수 없습니다.");
             }
             if (totalTokens.asLong() > maxInputTokens) {
@@ -166,7 +166,7 @@ public class GeminiGenerationProvider implements GenerationProvider {
         }
         if (response != null && "countTokens".equals(operation)) {
             JsonNode count = response.path("totalTokens");
-            if (count.isIntegralNumber() && count.canConvertToLong() && count.asLong() >= 0) {
+            if (isValidTokenCount(count)) {
                 event.addKeyValue("countedInputTokens", count.asLong());
             }
         }
@@ -183,6 +183,10 @@ public class GeminiGenerationProvider implements GenerationProvider {
             }
         }
         event.log("Gemini API 호출");
+    }
+
+    private static boolean isValidTokenCount(JsonNode count) {
+        return count != null && count.isIntegralNumber() && count.canConvertToLong() && count.asLong() >= 0;
     }
 
     private static String extractAnswer(JsonNode response) {
