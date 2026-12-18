@@ -151,8 +151,9 @@ class RagAnswerServiceTest {
 		assertEquals(List.of(), answer.sources());
 	}
 
-	@Test
-	void keepsNewestTurnAndFirstReferenceWhenReducingContext() {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void reducesContextBeforeFallingBackToQuestionOnly(boolean reducedContextExceedsLimit) {
 		var repository = mock(QaRepository.class);
 		doReturn(Optional.of(qa("first", "user", null))).when(repository).find("user", "first");
 		doReturn(Optional.of(qa("second", "user", null))).when(repository).find("user", "second");
@@ -162,15 +163,25 @@ class RagAnswerServiceTest {
 					var input = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt);
 					var turns = input.path("recentMessages");
 					var references = input.path("references");
-					if (attempts.incrementAndGet() == 1) {
+					int attempt = attempts.incrementAndGet();
+					if (attempt == 1) {
 						assertEquals(2, turns.size());
 						assertEquals(2, references.size());
 						throw new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test");
 					}
-					assertEquals(1, turns.size());
-					assertEquals("최신 질문", turns.get(0).path("question").asText());
-					assertEquals(1, references.size());
-					assertEquals("first", references.get(0).path("qaId").asText());
+					assertEquals("현재 질문", input.path("question").asText());
+					if (attempt == 2) {
+						assertEquals(1, turns.size());
+						assertEquals("최신 질문", turns.get(0).path("question").asText());
+						assertEquals(1, references.size());
+						assertEquals("first", references.get(0).path("qaId").asText());
+						if (reducedContextExceedsLimit) {
+							throw new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test");
+						}
+					} else {
+						assertTrue(turns.isEmpty());
+						assertTrue(references.isEmpty());
+					}
 					return """
 						{"answer":"답변","sources":["first","second"]}
 						""";
@@ -180,9 +191,10 @@ class RagAnswerServiceTest {
 				new RagAnswerService.ConversationTurn("오래된 질문", "답변"),
 				new RagAnswerService.ConversationTurn("최신 질문", "답변")));
 
-		assertEquals(2, attempts.get());
-		assertEquals(List.of("first"), answer.referenceQaIds());
-		assertEquals(List.of("first"), answer.sources());
+		assertEquals(reducedContextExceedsLimit ? 3 : 2, attempts.get());
+		List<String> expectedReferences = reducedContextExceedsLimit ? List.of() : List.of("first");
+		assertEquals(expectedReferences, answer.referenceQaIds());
+		assertEquals(expectedReferences, answer.sources());
 	}
 
 	private static SearchHit hit(String id) {
