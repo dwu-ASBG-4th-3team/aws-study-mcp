@@ -93,17 +93,49 @@ class RecordStudyServiceTest {
 	}
 
 	@Test
-	void rejectsOverlongSummaryInputBeforeCallingGemini() {
+	void leavesMessagesBeyondTheLimitForTheNextSave() {
 		int limit = RecordStudyService.DEFAULT_MAX_INPUT_LENGTH;
 		when(messages.findUnrecorded("user", "session")).thenReturn(summaryInput(limit + 1));
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[{"question":"질문","answer":"답변"}]}
+			""");
 		var study = service((user, session, key, prepare) -> {
-			prepare.get();
-			throw new AssertionError("Batch must not be created.");
+			var batch = prepare.get();
+			assertEquals("previous", batch.previousMessageId());
+			assertEquals("first", batch.lastMessageId());
+			return List.of("saved");
 		});
 
-		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
-		assertEquals("COMMON_400", error.code().code());
-		verifyNoInteractions(generation);
+		assertEquals(List.of("saved"), study.save("user", "session", "key"));
+	}
+
+	@Test
+	void processesAnOversizedFirstMessageByItself() {
+		int limit = RecordStudyService.DEFAULT_MAX_INPUT_LENGTH;
+		var first = message("first", List.of("first-ref"));
+		first.setAnswer("가".repeat(limit + 1));
+		var last = message("last", List.of("last-ref"));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(first, last)));
+		when(generation.generate(anyString(), anyString())).thenAnswer(call -> {
+			String prompt = call.getArgument(1);
+			var turns = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt).path("messages");
+			assertEquals(1, turns.size());
+			var turn = turns.get(0);
+			assertEquals(first.getQuestion(), turn.path("question").asText());
+			assertEquals(limit - first.getQuestion().length(), turn.path("answer").asText().length());
+			return """
+				{"records":[{"question":"질문","answer":"답변"}]}
+				""";
+		});
+		var study = service((user, session, key, prepare) -> {
+			var batch = prepare.get();
+			assertEquals("first", batch.lastMessageId());
+			assertEquals(1, batch.records().getFirst().referenceCount());
+			return List.of("saved");
+		});
+
+		assertEquals(List.of("saved"), study.save("user", "session", "key"));
 	}
 
 	@org.junit.jupiter.params.ParameterizedTest

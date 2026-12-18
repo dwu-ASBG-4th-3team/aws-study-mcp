@@ -119,6 +119,38 @@ class RagAnswerServiceTest {
 		verifyNoInteractions(search, repository, generation);
 	}
 
+	@Test
+	void retriesWithoutContextWhenGeminiRejectsTheTokenCount() {
+		var repository = mock(QaRepository.class);
+		var active = qa("active", "user", null);
+		when(active.getAnswer()).thenReturn("가".repeat(2_000));
+		var generationAttempts = new java.util.concurrent.atomic.AtomicInteger();
+		when(repository.find("user", "active")).thenReturn(Optional.of(active));
+		var service = service((user, query) -> new SearchResult(List.of(hit("active"))), repository,
+				(instruction, prompt) -> {
+					var input = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt);
+					generationAttempts.incrementAndGet();
+					assertEquals("현재 질문", input.path("question").asText());
+					var references = input.path("references");
+					var turns = input.path("recentMessages");
+					if (!references.isEmpty()) {
+						assertEquals(1_500, references.get(0).path("answer").asText().length());
+						assertEquals(1_500, turns.get(0).path("answer").asText().length());
+						throw new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test");
+					}
+					assertTrue(turns.isEmpty());
+					return """
+						{"answer":"답변","domain":"TECH","sources":["active"]}
+						""";
+				});
+
+		var answer = service.generate("user", "현재 질문",
+				List.of(new RagAnswerService.ConversationTurn("이전 질문", "가".repeat(2_000))));
+		assertEquals(2, generationAttempts.get());
+		assertEquals(List.of(), answer.referenceQaIds());
+		assertEquals(List.of(), answer.sources());
+	}
+
 	private static SearchHit hit(String id) {
 		return new SearchHit(id, "질문", "preview", Domain.TECH, List.of(), null, Verification.VERIFIED, null);
 	}

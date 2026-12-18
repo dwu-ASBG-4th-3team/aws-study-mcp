@@ -107,12 +107,28 @@ public class RecordStudyService {
 		var dialogue = new ArrayList<RagAnswerService.ConversationTurn>();
 		var references = new LinkedHashSet<String>();
 		long inputLength = 0;
+		String lastMessageId = null;
 		for (var turn : turns) {
-			inputLength += (long) turn.getQuestion().length() + turn.getAnswer().length();
-			if (inputLength > maxInputLength) {
-				throw new ApiException(CommonErrorCode.VALIDATION_FAILED, "대화 요약 입력은 " + maxInputLength + "자 이하여야 합니다.");
+			String question = turn.getQuestion();
+			String answer = turn.getAnswer();
+			long turnLength = (long) question.length() + answer.length();
+			if (inputLength + turnLength > maxInputLength) {
+				if (!dialogue.isEmpty()) {
+					break;
+				}
+				// 단일 메시지가 한도를 넘으면 질문과 답변의 일부로 먼저 처리한다.
+				question = StudyService.truncateContext(question, maxInputLength / 2);
+				answer = StudyService.truncateContext(answer, maxInputLength - question.length());
+				dialogue.add(new RagAnswerService.ConversationTurn(question, answer));
+				lastMessageId = turn.getMessageId();
+				if (turn.getReferenceQaIds() != null) {
+					references.addAll(turn.getReferenceQaIds());
+				}
+				break;
 			}
-			dialogue.add(new RagAnswerService.ConversationTurn(turn.getQuestion(), turn.getAnswer()));
+			inputLength += turnLength;
+			dialogue.add(new RagAnswerService.ConversationTurn(question, answer));
+			lastMessageId = turn.getMessageId();
 			if (turn.getReferenceQaIds() != null) {
 				references.addAll(turn.getReferenceQaIds());
 			}
@@ -120,7 +136,7 @@ public class RecordStudyService {
 
 		var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
 		return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(),
-				turns.getLast().getMessageId(), records);
+				lastMessageId, records);
 	}
 
 	private List<RecordedStudyPersistence.GeneratedQa> summarize(
