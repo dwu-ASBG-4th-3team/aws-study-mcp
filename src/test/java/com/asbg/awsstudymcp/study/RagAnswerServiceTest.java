@@ -197,6 +197,25 @@ class RagAnswerServiceTest {
 		assertEquals(expectedReferences, answer.sources());
 	}
 
+	@Test
+	void stopsRetryingWhenReducedContextRequestIsRateLimited() {
+		var repository = mock(QaRepository.class);
+		var attempts = new java.util.concurrent.atomic.AtomicInteger();
+		var service = service((user, query) -> SearchResult.empty(), repository, (instruction, prompt) -> {
+			var code = attempts.incrementAndGet() == 1
+					? GenerationException.Code.AI_INPUT_TOO_LARGE : GenerationException.Code.AI_RATE_LIMITED;
+			throw new GenerationException(code, "test");
+		});
+
+		var error = assertThrows(com.asbg.awsstudymcp.common.ApiException.class,
+				() -> service.generate("user", "현재 질문", List.of(
+						new RagAnswerService.ConversationTurn("오래된 질문", "답변"),
+						new RagAnswerService.ConversationTurn("최신 질문", "답변"))));
+
+		assertEquals("COMMON_429", error.code().code());
+		assertEquals(2, attempts.get());
+	}
+
 	private static SearchHit hit(String id) {
 		return new SearchHit(id, "질문", "preview", Domain.TECH, List.of(), null, Verification.VERIFIED, null);
 	}
