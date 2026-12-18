@@ -28,6 +28,7 @@ public class RecordStudyService {
 	// 팀 명세에서 검토 중인 초기값이다.
 	static final int DEFAULT_MAX_INPUT_LENGTH = 16_000;
 	static final int DEFAULT_MAX_RECORDS = 5;
+	private static final int TOKEN_RETRY_MAX_INPUT_LENGTH = 2_000;
 
 	private static final String PROMPT = """
 		AWS CLF 학습 대화를 주제별 복습 기록으로 요약한다.
@@ -134,9 +135,33 @@ public class RecordStudyService {
 			}
 		}
 
-		var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
-		return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(),
-				lastMessageId, records);
+		try {
+			try {
+				var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
+				return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(), lastMessageId, records);
+			} catch (GenerationException e) {
+				if (e.getCode() != GenerationException.Code.AI_INPUT_TOO_LARGE) {
+					throw e;
+				}
+				var first = dialogue.getFirst();
+				int limit = Math.min(maxInputLength, TOKEN_RETRY_MAX_INPUT_LENGTH);
+				String question = StudyService.truncateContext(first.question(), limit / 2);
+				String answer = StudyService.truncateContext(first.answer(), limit - question.length());
+				var reduced = new RagAnswerService.ConversationTurn(question, answer);
+				if (dialogue.size() == 1 && first.equals(reduced)) {
+					throw e;
+				}
+
+				var firstMessage = turns.getFirst();
+				var firstReferences = firstMessage.getReferenceQaIds();
+				int referenceCount = firstReferences == null ? 0 : new LinkedHashSet<>(firstReferences).size();
+				var records = StudyTiming.measure("dialogue_summary", () -> summarize(List.of(reduced), referenceCount));
+				return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(), firstMessage.getMessageId(), records);
+			}
+		} catch (GenerationException e) {
+			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
+					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
+		}
 	}
 
 	private List<RecordedStudyPersistence.GeneratedQa> summarize(
@@ -144,9 +169,6 @@ public class RecordStudyService {
 		JsonNode result;
 		try {
 			result = json.readTree(generation.generate(PROMPT.formatted(maxRecords), json.writeValueAsString(Map.of("messages", dialogue))));
-		} catch (GenerationException e) {
-			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
-					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
 		} catch (JacksonException e) {
 			throw invalidSummary();
 		}

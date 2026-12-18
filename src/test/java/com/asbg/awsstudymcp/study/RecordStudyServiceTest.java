@@ -202,6 +202,37 @@ class RecordStudyServiceTest {
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));
 	}
 
+	@Test
+	void retriesTokenOverflowWithOnlyTheOldestMessage() {
+		var first = message("first", List.of("first-ref"));
+		first.setAnswer("가".repeat(3_000));
+		var second = message("second", List.of("second-ref"));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(first, second)));
+		when(generation.generate(anyString(), anyString()))
+			.thenThrow(new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test"))
+			.thenAnswer(call -> {
+				String prompt = call.getArgument(1);
+				var turns = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt).path("messages");
+				assertEquals(1, turns.size());
+				assertEquals(first.getQuestion(), turns.get(0).path("question").asText());
+				assertEquals(2_000 - first.getQuestion().length(), turns.get(0).path("answer").asText().length());
+				return """
+					{"records":[{"question":"질문","answer":"답변"}]}
+					""";
+			});
+		var study = service((user, session, key, prepare) -> {
+			var batch = prepare.get();
+			assertEquals("previous", batch.previousMessageId());
+			assertEquals("first", batch.lastMessageId());
+			assertEquals(1, batch.records().getFirst().referenceCount());
+			return List.of("saved");
+		});
+
+		assertEquals(List.of("saved"), study.save("user", "session", "key"));
+		verify(generation, times(2)).generate(anyString(), anyString());
+	}
+
 	private static MessageService.Unrecorded summaryInput(int totalLength) {
 		var first = message("first", List.of());
 		var last = message("last", List.of());
