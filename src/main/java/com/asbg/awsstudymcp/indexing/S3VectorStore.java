@@ -4,10 +4,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import software.amazon.awssdk.core.document.Document;
 import software.amazon.awssdk.services.s3vectors.S3VectorsClient;
 import software.amazon.awssdk.services.s3vectors.model.GetOutputVector;
+import software.amazon.awssdk.services.s3vectors.model.ListOutputVector;
 import software.amazon.awssdk.services.s3vectors.model.PutInputVector;
 import software.amazon.awssdk.services.s3vectors.model.VectorData;
 
@@ -50,6 +52,22 @@ class S3VectorStore implements VectorStore {
 	@Override
 	public void delete(String qaId) {
 		client.deleteVectors(r -> r.vectorBucketName(bucket).indexName(index).keys(qaId));
+	}
+
+	@Override
+	public void forEach(Consumer<VectorInfo> consumer) {
+		client.listVectorsPaginator(r -> r.vectorBucketName(bucket).indexName(index).returnMetadata(true))
+			.vectors()
+			.forEach(v -> consumer.accept(info(v)));
+	}
+
+	static VectorInfo info(ListOutputVector vector) {
+		Map<String, Document> metadata = vector.metadata() == null || !vector.metadata().isMap() ? Map.of()
+				: vector.metadata().asMap();
+		Document userId = metadata.get("userId");
+		Document qaVersion = metadata.get("qaVersion");
+		return new VectorInfo(vector.key(), userId == null || !userId.isString() ? null : userId.asString(),
+				qaVersion == null || !qaVersion.isNumber() ? null : qaVersion.asNumber().longValue());
 	}
 
 	static Document metadata(QaSnapshot qa) {

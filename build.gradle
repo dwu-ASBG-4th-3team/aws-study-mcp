@@ -60,7 +60,9 @@ tasks.named('test') {
 	environment 'INDEXING_QUEUE_URL', ''
 }
 
-// 인덱싱 Lambda 배포 패키지 (docs/indexing.md 6-4). 핸들러: com.asbg.awsstudymcp.indexing.IndexingHandler::handleRequest
+// 인덱싱·재처리 Lambda 배포 패키지 (docs/indexing-lambda.md). 두 Lambda가 같은 zip을 쓰고 핸들러만 다르다.
+// 인덱싱: com.asbg.awsstudymcp.indexing.IndexingHandler::handleRequest
+// 재처리: com.asbg.awsstudymcp.indexing.ReprocessHandler::handleRequest
 // 서버 전용 의존성(Spring 웹·MCP·Swagger 등)은 Lambda에서 쓰지 않으므로 뺀다.
 tasks.register('indexingLambdaZip', Zip) {
 	group = 'build'
@@ -80,8 +82,8 @@ tasks.register('indexingLambdaZip', Zip) {
 					'LatencyUtils-*', 'hibernate-validator-*', 'webjars-*', 'json-schema-validator-*',
 					'nimbus-jose-jwt-*', 'reactor-*', 'jakarta.validation-api-*', 'classgraph-*', 'antlr4-*',
 					'ST4-*', 'commons-logging-*', 'jtokkit-*', 'victools-*', 'jsonschema-*',
-					// AWS SDK 비동기 클라이언트와 Lambda가 호출하지 않는 서비스
-					'netty-*', 's3-2.*', 'sqs-*', 'aws-xml-protocol-*'
+					// AWS SDK 비동기 클라이언트와 Lambda가 호출하지 않는 서비스 (SQS는 재처리 Lambda가 씀)
+					'netty-*', 's3-2.*', 'aws-xml-protocol-*'
 		}
 	}
 	from('src/lambda/resources')
