@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import query
+from . import export, query
 from .core import AWS_ERRORS, TERMINAL, Failure, emit, identify, parse
 from .schedule import RETRY_POLICY, event_for, reserve
 from .store import LOCK, Conflict, State, read
@@ -135,6 +135,31 @@ def recover(state, reason):
     emit("recovery_scheduled", state.data)
 
 
+def audit_export(state):
+    d = state.data
+    if (
+        d["status"] != "FAILED"
+        or d.get("exportArn")
+        or d.get("exportCheckedAt")
+        or not d.get("exportRequest")
+        or not d.get("exportStartedAt")
+        or state.rt.now() - parse(d["exportStartedAt"]) < timedelta(hours=8)
+    ):
+        return
+    try:
+        arn = export.reconcile(state.rt.aws("dynamodb"), d["exportRequest"])[
+            "ExportArn"
+        ]
+    except Failure as exc:
+        if exc.reason != "export_reconciliation_required":
+            raise
+        arn = None
+    except AWS_ERRORS:
+        raise Failure(6, "export_history_read", True) from None
+    state.record_export_audit(arn)
+    emit("export_linked" if arn else "export_review", state.data)
+
+
 def scan(rt, context, previous_of=None):
     # Fixed keys avoid ListBucket permissions for batch-state and unbounded history scans.
     today = (
@@ -183,6 +208,8 @@ def scan(rt, context, previous_of=None):
                 continue
             reason = decision(d, rt.now())
             if reason == "terminal" or reason.startswith("wait_"):
+                if reason == "terminal":
+                    audit_export(state)
                 if reason == "terminal" and batch == owner and not d.get("catalogSafe"):
                     emit("lock_review", d, recoveryReason="terminal_lock_owner")
                 continue

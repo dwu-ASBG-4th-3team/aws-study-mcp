@@ -658,6 +658,86 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(publish(state, UID, doc), "CURRENT")
         self.assertEqual(self.s3.files[self.key][1], "winner")
 
+    def test_resume_missing_owners(self):
+        self.rows = []
+        first, second, third = [self.seed(uid) for uid in (UID, SECOND, THIRD)]
+        self.processing()
+        self.context.get_remaining_time_in_millis.side_effect = [
+            210000,
+            200000,
+            10000,
+            200000,
+            190000,
+            170000,
+        ]
+        self.assertEqual(self.call("RESULT", 60)["processedUserCount"], 1)
+        del self.s3.files[first], self.s3.files[second]
+        out = self.call("RESULT", 60)
+        self.assertEqual(
+            (out["status"], out["processedUserCount"], out["failedUserCount"]),
+            ("PARTIAL_FAILED", 2, 1),
+        )
+        self.assertNotIn(first, self.s3.files)
+        self.assertNotIn(second, self.s3.files)
+        self.assertEqual(self.s3.obj(third)["totalQuestions"], 0)
+
+    def test_committed_user_put_response_lost(self):
+        state, doc = self.owned_result()
+        put = self.s3.put_object
+
+        def lost(**args):
+            put(**args)
+            raise error(500, "InternalError")
+
+        self.s3.put_object = lost
+        self.assertEqual(publish(state, UID, doc), "CURRENT")
+        self.assertEqual(self.s3.writes.count(self.key), 1)
+
+    def test_unconfirmed_user_put(self):
+        self.processing()
+        self.s3.drop = lambda obj: obj.get("userId") == UID
+        self.assertEqual(self.call("RESULT", 60)["failedUserCount"], 1)
+        self.assertNotIn(self.key, self.s3.files)
+
+    def test_nano_order_and_question_whitespace(self):
+        state, doc = self.owned_result()
+        earlier = doc["snapshotAt"].split(".")[0] + ".000000001Z"
+        later = earlier.replace("1Z", "2Z")
+        state.data["snapshotAt"] = later
+        self.s3.files[self.key] = (encode({**doc, "snapshotAt": earlier}), "old")
+        self.assertEqual(publish(state, UID, {**doc, "snapshotAt": later}), "SAVED")
+        with self.assertRaises(ValueError):
+            validate({**doc, "snapshotAt": later, "analyzedAt": earlier}, UID)
+        for question in ("\u00a0", "\u2007", "\u202f", "\u0085", "\t "):
+            item = {**doc["nextReviewItems"][0], "question": question}
+            obj = {**doc, "nextReviewItems": [item]}
+            if question == "\t ":
+                with self.assertRaises(ValueError):
+                    validate(obj, UID)
+            else:
+                validate(obj, UID)
+
+    def test_failed_export_audit_without_restart(self):
+        self.s3.drop = lambda d: bool(d.get("exportArn"))
+        with self.assertRaisesRegex(Failure, "011"):
+            self.call()
+        with self.assertRaisesRegex(Failure, "007"):
+            self.sweep(3601)
+        failed = self.s3.obj()
+        self.assertEqual(failed["status"], "FAILED")
+        self.ddb.list_exports.return_value = {
+            "ExportSummaries": [{"ExportArn": EXPORT}]
+        }
+        self.export["ClientToken"] = failed["exportRequest"]["ClientToken"]
+        self.sweep(25200)
+        self.sweep(120)
+        self.ddb.list_exports.assert_called_once()
+        self.ddb.export_table_to_point_in_time.assert_called_once()
+        self.scheduler.create_schedule.assert_not_called()
+        self.assertEqual(self.s3.obj()["exportArn"], EXPORT)
+        for field in ("completedAt", "status", "errorCode"):
+            self.assertEqual(self.s3.obj()[field], failed[field])
+
     def test_resume(self):
         self.processing()
         self.context.get_remaining_time_in_millis.side_effect = [

@@ -106,6 +106,10 @@ SDK는 API 호출당 최초 포함 최대 3회다. [Scheduler 전달](https://do
 
 ### 상태와 복구
 
+- Export ARN을 저장하지 못하고 FAILED가 된 경우에도 점검 범위 안에서 요청 시작 8시간 후 동일 토큰으로 이력을 대조한다. 첫 25건에서 찾으면 exportArn을 연결하고 export_linked를 기록한다. 찾지 못하면 export_review를 기록하고 운영자가 추가 이력을 확인한다. 대조 완료 시 exportCheckedAt을 조건부 저장하며 실패 상태와 종료 시각은 유지한다. Export 재요청, 예약, 게시를 수행하지 않는다.
+- Result 재개 시 목록 조회 자체가 실패하면 중단한다. 정상 목록에서 기존 키가 사라졌다면 완료한 사용자는 건너뛰고 미처리 사용자만 ANALYTICS_010으로 기록한다. PUT 응답 유실 시 해당 객체를 재조회해 유효한 동일 또는 최신 스냅샷만 CURRENT로 집계한다. 시각 비교는 소수점 이하 9자리까지 보존한다.
+- 사용자마다 누적 상태를 다시 쓰므로 대상 증가에 따라 누적 전송량이 제곱에 비례해 증가할 수 있다. 분할 체크포인트 전환 전 처리량과 전송량을 측정하고 중단 후 재개, 중복 집계 방지 및 기존 상태 호환성을 검증한다.
+
 - `batch-state/{batchId}.json`에 batchId, scheduledAt, snapshotAt, status, mode, startedAt, updatedAt, revision, lease, exportRequest, exportArn, exportStartedAt, dataLocation, queryToken, sqlHash, submitted, queryStartedAt, queryExecutionIds, catalogSafe, outputKey, csvTag, analyzedAt, schedule(name/target/at/confirmed), sequence, checks, lastCheckedAt, recoveryCount, attempts, errorCode, reason, targetCount, users, processedUserCount, failedUserCount, completedAt을 단계별로 추가한다.
 - 상태, 잠금, 결과의 최초 PUT은 If-None-Match *, 갱신은 읽은 ETag의 If-Match다. 충돌 시 재조회한다. 이전 작업자의 상태를 강제 병합하지 않는다. lease는 invocation별 UUID와 만료 시각이며 75초 또는 Result 330초다. 함수 최대 실행 시간보다 15초 또는 30초 길게 두었다.
 - `batch-state/_qa_export.lock.json`은 owner와 nonce를 저장한다. 쿼리가 Lambda보다 오래 실행되므로 lease 만료만으로 해제하지 않는다. catalogSafe 또는 실패 배치의 모든 저장된 쿼리 종료 확인 후 인계한다. ID 불명·응답 유실 시 기존 배치부터 복구한다. 복구 불가 시 수동으로 Athena 실행 이력과 종료를 확인하고 관리자와 조건부 잠금 복구를 협의한다. 다른 도구의 Glue 변경은 이 잠금으로 막을 수 없으므로 작업 중 금지한다.

@@ -3,9 +3,10 @@ import io
 import re
 from itertools import groupby
 
+from botocore.exceptions import BotoCoreError, ClientError
 from build_results import build
 
-from .core import AWS_ERRORS, BUCKET, Failure, digest, emit, iso, parse
+from .core import AWS_ERRORS, BUCKET, Failure, digest, emit, iso
 from .schedule import reserve
 from .store import Conflict, put, read
 from .validation import stamp, validate
@@ -128,7 +129,7 @@ def export_users(reader, expected, snapshot):
 
 def targets(state, rows, signature):
     eligible = export_users(
-        rows(), state.data["exportItemCount"], parse(state.data["snapshotAt"])
+        rows(), state.data["exportItemCount"], stamp(state.data["snapshotAt"])
     )
     listed = existing_users(state.s3)
     candidates = eligible | listed
@@ -144,19 +145,23 @@ def targets(state, rows, signature):
         )
     frozen = set(roster)
     selected = {uid for uid in candidates if digest(uid) in frozen}
-    if (
-        len(selected) != len(frozen)
-        or not eligible <= selected
-        or not set(state.data.get("priorOwners", [])).issubset(
-            digest(uid) for uid in listed
-        )
-    ):
+    prior = set(state.data.get("priorOwners", []))
+    missing = prior - {digest(uid) for uid in listed}
+    if not eligible <= selected or frozen - {digest(uid) for uid in selected} - missing:
         raise Failure(10, "roster_changed", True)
+    # The roster stores hashes only. Never recreate a missing prior object.
+    for key in sorted(missing & frozen):
+        yield key, None, [], True
     for uid, group in groups(rows()):
-        if uid in eligible:
-            yield uid, [r for r in group if r["sk"].startswith("QA#")], uid in listed
+        if uid in eligible and digest(uid) not in missing:
+            yield (
+                digest(uid),
+                uid,
+                [r for r in group if r["sk"].startswith("QA#")],
+                uid in listed,
+            )
     for uid in sorted(selected - eligible):
-        yield uid, [], True
+        yield digest(uid), uid, [], True
 
 
 def publish(state, uid, obj, *, require_existing=False):
@@ -184,6 +189,18 @@ def publish(state, uid, obj, *, require_existing=False):
             return "SAVED"
         except Conflict:
             continue
+        except ClientError as exc:
+            status = exc.response["ResponseMetadata"]["HTTPStatusCode"]
+            if (
+                status < 500
+                and status != 408
+                and exc.response["Error"]["Code"] != "RequestTimeout"
+            ):
+                raise
+            break
+        except (BotoCoreError, OSError):
+            # A lost PUT response may hide a committed object. Verify before counting.
+            break
     prior, tag = read(s3, key)
     if tag and validate(prior, uid) >= snapshot:
         return "CURRENT"
@@ -254,14 +271,17 @@ def result(state, context):
         return reader
 
     try:
-        for uid, group, listed in targets(state, rows, signature):
-            key = digest(uid)
+        for key, uid, group, listed in targets(state, rows, signature):
             d = state.data
             if key in d["users"]:
                 continue
             if context.get_remaining_time_in_millis() < 35000:
                 return reserve(state, "RESULT")
-            outcome = process_user(state, uid, group, listed)
+            outcome = (
+                "ANALYTICS_010"
+                if uid is None
+                else process_user(state, uid, group, listed)
+            )
             failed = outcome.startswith("ANALYTICS_")
             state.save(
                 users={**d["users"], key: outcome},

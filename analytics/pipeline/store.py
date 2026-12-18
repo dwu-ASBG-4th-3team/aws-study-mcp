@@ -187,6 +187,13 @@ class State:
                 continue
         raise Failure(11, "contended", True)
 
+    def record_export_audit(self, arn):
+        # Metadata-only CAS. Never reopen a failed batch or change its outcome.
+        d = self.data
+        if d["status"] != "FAILED" or d.get("exportArn") or d.get("exportCheckedAt"):
+            raise Conflict
+        self._commit(exportArn=arn, exportCheckedAt=iso(self.rt.now()))
+
     def claim_repair(self, reason):
         # ETag from the inspected version fences a concurrent worker or inspector.
         now = self.rt.now()

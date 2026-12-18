@@ -29,13 +29,18 @@ def counts(row, names):
 
 
 def stamp(value):
-    require(
-        isinstance(value, str)
-        and re.fullmatch(
-            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)", value
-        )
+    require(isinstance(value, str))
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|\+00:00)",
+        value,
     )
-    return ts(value)
+    require(match)
+    # Integer nanoseconds avoid datetime truncation and float rounding.
+    whole = ts(match[1] + "Z")
+    seconds = (
+        whole.toordinal() * 86400 + whole.hour * 3600 + whole.minute * 60 + whole.second
+    )
+    return seconds * 1_000_000_000 + int((match[2] or "").ljust(9, "0"))
 
 
 def validate(obj, uid):
@@ -103,7 +108,14 @@ def validate(obj, uid):
             and item["qaId"] not in ids
         )
         ids.add(item["qaId"])
-        text(item["question"])
+        # Java String.isBlank excludes non-breaking spaces and NEXT LINE.
+        question = item["question"]
+        require(
+            isinstance(question, str)
+            and any(
+                not ch.isspace() or ch in "\u0085\u00a0\u2007\u202f" for ch in question
+            )
+        )
         if item["primaryTag"] is not None:
             text(item["primaryTag"])
         require(
@@ -121,7 +133,7 @@ def validate(obj, uid):
         order.append(
             (
                 -item["repeatCount"],
-                -last.timestamp(),
+                -last,
                 item["domain"],
                 item["primaryTag"],
             )

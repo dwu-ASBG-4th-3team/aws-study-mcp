@@ -625,7 +625,7 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 | 분석 결과 미생성 | API에서 분석 결과 미생성 상태 반환 |
 | 조회 권한 | 인증된 사용자 본인의 결과만 조회 |
 
-S3 내부 배치 상태 `batch-state/{batchId}.json`에는 복구 횟수와 사유(`repairAttempts`, `recoveryReason`), 처리 시작 및 최근 사용자 진행 시각(`processingStartedAt`, `lastProgressAt`)을 단계에 따라 기록한다. 이 정보는 DynamoDB 항목과 사용자별 latest.json 및 REST 응답에 포함하지 않는다.
+S3 내부 배치 상태 `batch-state/{batchId}.json`에는 누적 복구 횟수(`recoveryCount`), 연속 복구 시도 횟수(`repairAttempts`), 복구 사유(`recoveryReason`), 처리 시작 및 최근 사용자 진행 시각(`processingStartedAt`, `lastProgressAt`)을 기록한다. 사용자 진행 저장이나 정상 후속 예약 시 연속 횟수만 초기화한다. 실패 배치의 Export 이력 대조 시각은 `exportCheckedAt`에 기록한다. 이 정보는 DynamoDB 항목과 사용자별 latest.json 및 REST 응답에 포함하지 않는다.
 
 **운영 규칙**
 
