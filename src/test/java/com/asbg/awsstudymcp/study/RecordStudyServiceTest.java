@@ -202,6 +202,63 @@ class RecordStudyServiceTest {
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void retriesTokenOverflowWithOnlyTheOldestMessage(boolean exceedsRetryLimit) {
+		var first = message("first", List.of("first-ref"));
+		if (exceedsRetryLimit) {
+			first.setAnswer("가".repeat(3_000));
+		} else {
+			first.setQuestion("가".repeat(1_500));
+		}
+		var second = message("second", List.of("second-ref"));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(first, second)));
+		when(generation.generate(anyString(), anyString()))
+			.thenThrow(new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test"))
+			.thenAnswer(call -> {
+				String prompt = call.getArgument(1);
+				var turns = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt).path("messages");
+				assertEquals(1, turns.size());
+				assertEquals(first.getQuestion(), turns.get(0).path("question").asText());
+				int expectedAnswerLength = exceedsRetryLimit
+						? 2_000 - first.getQuestion().length() : first.getAnswer().length();
+				assertEquals(first.getAnswer().substring(0, expectedAnswerLength), turns.get(0).path("answer").asText());
+				return """
+					{"records":[{"question":"질문","answer":"답변"}]}
+					""";
+			});
+		var study = service((user, session, key, prepare) -> {
+			var batch = prepare.get();
+			assertEquals("previous", batch.previousMessageId());
+			assertEquals("first", batch.lastMessageId());
+			assertEquals(1, batch.records().getFirst().referenceCount());
+			return List.of("saved");
+		});
+
+		assertEquals(List.of("saved"), study.save("user", "session", "key"));
+		verify(generation, times(2)).generate(anyString(), anyString());
+	}
+
+	@Test
+	void doesNotPrepareBatchWhenReducedSummaryStillExceedsTokenLimit() {
+		var first = message("first", List.of());
+		first.setAnswer("가".repeat(3_000));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(first)));
+		when(generation.generate(anyString(), anyString()))
+			.thenThrow(new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test"));
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("토큰 한도를 넘으면 저장용 QA 묶음을 반환하면 안 됩니다.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+
+		assertEquals("COMMON_500", error.code().code());
+		verify(generation, times(2)).generate(anyString(), anyString());
+	}
+
 	private static MessageService.Unrecorded summaryInput(int totalLength) {
 		var first = message("first", List.of());
 		var last = message("last", List.of());
