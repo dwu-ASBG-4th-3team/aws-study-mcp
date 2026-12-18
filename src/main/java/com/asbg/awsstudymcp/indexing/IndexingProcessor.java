@@ -62,8 +62,8 @@ class IndexingProcessor {
 			throw retryOrFail(event, receiveCount, e.isRateLimited() ? "EMBEDDING_RATE_LIMITED"
 					: "EMBEDDING_UNAVAILABLE", e);
 		}
-		catch (IndexingException e) {
-			throw e;
+		catch (VersionConflictException e) {
+			throw retryOrFail(event, receiveCount, "VERSION_CONFLICT", e);
 		}
 		catch (RuntimeException e) {
 			// DynamoDB·S3 Vectors 오류. 권한·설정 오류도 고친 뒤 DLQ 재드라이브할 수 있도록 다시 전달한다.
@@ -81,6 +81,8 @@ class IndexingProcessor {
 	private void index(IndexingEvent event) {
 		// 같은 질문이면 다시 처리할 때 임베딩을 재사용해 Lambda 제한시간 안에 끝낸다.
 		Map<String, List<Float>> embedded = new HashMap<>();
+		// 이 실행이 이전 버전 벡터를 저장했으면, 다른 작업이 최신 버전을 이미 끝냈더라도 최신 내용으로 다시 써야 한다.
+		boolean wroteStale = false;
 		for (int attempt = 1; attempt <= MAX_VERSION_RETRIES; attempt++) {
 			Optional<QaSnapshot> found = store.find(event.userId(), event.qaId());
 			if (found.isEmpty()) {
@@ -88,10 +90,12 @@ class IndexingProcessor {
 				return;
 			}
 			QaSnapshot qa = found.get();
-			if (qa.isIndexed(embedding.modelId())) {
+			boolean indexed = qa.isIndexed(embedding.modelId());
+			if (indexed && !wroteStale) {
 				return;
 			}
-			if (!store.markProcessing(qa, embedding.modelId())) {
+			// 이미 완료된 버전을 다시 쓸 때는 상태를 PROCESSING으로 되돌리지 않는다.
+			if (!indexed && !store.markProcessing(qa, embedding.modelId())) {
 				continue;
 			}
 			List<Float> vector = vectorFor(event.op(), qa, embedded);
@@ -108,10 +112,11 @@ class IndexingProcessor {
 				return;
 			}
 			// version이 바뀌었으면 최신 내용으로 같은 qaId 벡터를 다시 쓴다.
-			// 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 여기서 복구된다.
+			// 이 실행이 다른 작업의 최신 벡터를 이전 버전으로 덮어썼을 수 있으므로 완료 표시가 있어도 다시 쓴다.
+			wroteStale = after.get().version() != qa.version();
 			log.atInfo().addKeyValue("qaId", qa.qaId()).addKeyValue("attempt", attempt).log("인덱싱 중 QA 변경, 다시 처리");
 		}
-		throw new IndexingException("version 충돌이 " + MAX_VERSION_RETRIES + "번 이어짐");
+		throw new VersionConflictException("version 충돌이 " + MAX_VERSION_RETRIES + "번 이어짐");
 	}
 
 	private List<Float> vectorFor(IndexingEvent.Op op, QaSnapshot qa, Map<String, List<Float>> embedded) {
@@ -134,31 +139,37 @@ class IndexingProcessor {
 
 	private IndexingException retryOrFail(IndexingEvent event, int receiveCount, String errorCode,
 			RuntimeException cause) {
+		IndexingException failure = new IndexingException("인덱싱 실패: " + errorCode, cause);
 		if (receiveCount >= MAX_RECEIVE_COUNT) {
-			fail(event, errorCode);
+			try {
+				fail(event, errorCode);
+			}
+			catch (RuntimeException e) {
+				// 어차피 메시지는 실패로 돌려 DLQ로 보낸다. 기록 실패 원인은 같이 남긴다.
+				failure.addSuppressed(e);
+			}
 		}
-		return new IndexingException("인덱싱 실패: " + errorCode, cause);
+		return failure;
 	}
 
-	// 최신 상태를 다시 읽어 원인을 구분한다. 없으면 벡터 삭제, 같은 버전·모델로 끝났으면 그대로 둔다.
+	/**
+	 * 최신 상태를 다시 읽어 원인을 구분한다. 없으면 벡터 삭제, 같은 버전·모델로 끝났으면 그대로 둔다.
+	 * FAILED를 남기지 못하면 예외를 던져 메시지를 다시 전달하게 한다 (QA가 PROCESSING에 남지 않게).
+	 */
 	private void fail(IndexingEvent event, String errorCode) {
-		try {
+		for (int attempt = 1; attempt <= 2; attempt++) {
 			Optional<QaSnapshot> found = store.find(event.userId(), event.qaId());
 			if (found.isEmpty()) {
 				vectors.delete(event.qaId());
 				return;
 			}
 			QaSnapshot qa = found.get();
-			if (qa.isIndexed(embedding.modelId())) {
+			if (qa.isIndexed(embedding.modelId()) || store.markFailed(qa, embedding.modelId(), errorCode)) {
 				return;
 			}
-			if (!store.markFailed(qa, embedding.modelId(), errorCode)) {
-				log.atWarn().addKeyValue("qaId", qa.qaId()).log("FAILED 기록 조건 실패, 재처리에 맡김");
-			}
+			// 그 사이 version이 바뀌었으면 최신 version 기준으로 한 번 더 기록한다.
 		}
-		catch (RuntimeException e) {
-			log.atWarn().addKeyValue("qaId", event.qaId()).setCause(e).log("FAILED 기록 실패");
-		}
+		throw new IndexingException("FAILED 기록 조건 실패: " + errorCode);
 	}
 
 	/** 임베딩 제목. docs/indexing.md 3절의 도메인 영어 이름 */

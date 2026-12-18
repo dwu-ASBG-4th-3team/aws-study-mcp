@@ -21,6 +21,7 @@
 4. 임베딩. `UPDATE_META`이고 현재 모델 벡터가 있으면 기존 값 재사용
 5. `PutVectors` (메타데이터 전체, `qaVersion` 포함)
 6. QA 다시 읽음. 삭제됐으면 벡터 삭제. `version`이 바뀌었으면 같은 실행에서 1부터 다시(최대 3회, 같은 질문이면 임베딩 재사용)
+   - 이때는 다른 작업이 최신 버전을 이미 `COMPLETED`로 끝냈어도 건너뛰지 않고 최신 내용으로 벡터를 다시 씁니다. 이 실행이 방금 이전 버전 벡터로 최신 벡터를 덮어썼을 수 있기 때문입니다(상태는 `PROCESSING`으로 되돌리지 않음).
 7. `COMPLETED`, `embeddingModel`, `indexedAt`, `indexedVersion` 기록, `embeddingError` 삭제
 
 **오류**
@@ -31,8 +32,10 @@
 | Gemini 429 | 메시지 실패 → SQS 재전달. 3번째 수신이면 `FAILED`도 기록 → DLQ | `EMBEDDING_RATE_LIMITED` |
 | Gemini 5xx·시간 초과·네트워크 | 위와 같음 | `EMBEDDING_UNAVAILABLE` |
 | DynamoDB·S3 Vectors 오류(권한 포함) | 위와 같음. 원인을 고친 뒤 DLQ 재드라이브 | `AWS_ERROR` |
-| version 충돌 3회 연속 | 메시지 실패 → SQS 재전달 (`FAILED`는 남기지 않음) | - |
+| version 충돌 3회 연속 | 메시지 실패 → SQS 재전달. 3번째 수신이면 `FAILED`도 기록 → DLQ | `VERSION_CONFLICT` |
 | 모르는 `schemaVersion`·`op`, 잘못된 JSON | 메시지 실패 → 3회 뒤 DLQ | - |
+
+`FAILED`를 기록하지 못하면(DynamoDB 오류, 그 사이 다시 바뀜) 메시지를 성공 처리하지 않고 실패로 돌려 다시 전달받습니다. 그래서 QA가 `PROCESSING`에 남은 채 메시지만 사라지는 일이 없습니다.
 
 `embeddingAttempts`는 Lambda가 올리지 않습니다. 재처리 Lambda가 다시 발행할 때 올립니다(indexing.md 6-3, 다음 작업).
 

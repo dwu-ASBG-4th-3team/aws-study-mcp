@@ -133,6 +133,72 @@ class IndexingProcessorTest {
 	}
 
 	@Test
+	void 겹친_이전_버전_작업이_최신_벡터를_덮어써도_최신_내용으로_다시_쓴다() {
+		String qaId = put("q", Domain.TECH);
+		// 작업 A가 v1로 PROCESSING을 기록하고 임베딩하는 사이, 평가(v2)와 작업 B가 끝까지 처리한다.
+		embedding.onEmbed = () -> {
+			embedding.onEmbed = null;
+			rate(qaId, Rating.CONFUSED);
+			processor.process(event(Op.UPDATE_META, qaId), 1);
+			assertThat(vectors.metadata.get(qaId).version()).isEqualTo(2L);
+		};
+
+		processor.process(event(Op.UPSERT, qaId), 1);
+
+		assertThat(vectors.metadata.get(qaId).version()).isEqualTo(2L);
+		assertThat(vectors.metadata.get(qaId).latestFeedback()).isEqualTo(Rating.CONFUSED);
+		QaSnapshot qa = snapshot(qaId);
+		assertThat(qa.embeddingStatus()).isEqualTo(EmbeddingStatus.COMPLETED);
+		assertThat(qa.indexedVersion()).isEqualTo(2L);
+	}
+
+	@Test
+	void version_충돌이_마지막_수신까지_계속되면_FAILED를_남긴다() {
+		String qaId = put("q", Domain.TECH);
+		vectors.onPut = () -> rate(qaId, Rating.CONFUSED);
+
+		assertThatThrownBy(() -> processor.process(event(Op.UPSERT, qaId), 3))
+			.isInstanceOf(IndexingException.class);
+		assertThat(snapshot(qaId).embeddingStatus()).isEqualTo(EmbeddingStatus.FAILED);
+		assertThat(attribute(qaId, "embeddingError").s()).isEqualTo("VERSION_CONFLICT");
+	}
+
+	@Test
+	void FAILED를_기록하지_못하면_메시지를_성공_처리하지_않는다() {
+		String qaId = put("q", Domain.TECH);
+		embedding.failure = new EmbeddingException("HTTP 401", false);
+		QaIndexStore failing = new QaIndexStore(client, TABLE) {
+			@Override
+			boolean markFailed(QaSnapshot qa, String model, String errorCode) {
+				throw new IllegalStateException("DynamoDB 오류");
+			}
+		};
+		IndexingProcessor withFailingStore = new IndexingProcessor(failing, vectors, embedding,
+				Clock.fixed(NOW, ZoneOffset.UTC));
+
+		assertThatThrownBy(() -> withFailingStore.process(event(Op.UPSERT, qaId), 1))
+			.isInstanceOf(IllegalStateException.class);
+		assertThat(snapshot(qaId).embeddingStatus()).isEqualTo(EmbeddingStatus.PROCESSING);
+	}
+
+	@Test
+	void FAILED_조건이_계속_실패하면_메시지를_다시_전달한다() {
+		String qaId = put("q", Domain.TECH);
+		embedding.failure = new EmbeddingException("HTTP 401", false);
+		QaIndexStore conflicting = new QaIndexStore(client, TABLE) {
+			@Override
+			boolean markFailed(QaSnapshot qa, String model, String errorCode) {
+				return false;
+			}
+		};
+		IndexingProcessor withConflicts = new IndexingProcessor(conflicting, vectors, embedding,
+				Clock.fixed(NOW, ZoneOffset.UTC));
+
+		assertThatThrownBy(() -> withConflicts.process(event(Op.UPSERT, qaId), 1))
+			.isInstanceOf(IndexingException.class);
+	}
+
+	@Test
 	void 벡터_저장_뒤_삭제됐으면_벡터를_지운다() {
 		String qaId = put("q", Domain.TECH);
 		vectors.onPut = () -> table.deleteItem(r -> r.key(k -> k.partitionValue(Keys.userPk(user))
@@ -311,6 +377,7 @@ class IndexingProcessorTest {
 		final List<String> calls = new ArrayList<>();
 		String model = MODEL;
 		RuntimeException failure;
+		Runnable onEmbed;
 
 		@Override
 		public List<Float> embedQuery(String query) {
@@ -322,6 +389,9 @@ class IndexingProcessorTest {
 			calls.add(title + "|" + text);
 			if (failure != null) {
 				throw failure;
+			}
+			if (onEmbed != null) {
+				onEmbed.run();
 			}
 			return List.of(0.1f, 0.2f);
 		}
