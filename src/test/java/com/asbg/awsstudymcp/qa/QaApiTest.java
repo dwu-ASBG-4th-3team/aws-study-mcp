@@ -203,7 +203,8 @@ class QaApiTest {
 			.accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
 			.content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), 200);
 
-		assertThat(body.get("result").get("tools").toString()).contains("save_qa", "rate_answer", "delete_qa");
+		assertThat(body.get("result").get("tools").toString()).contains("save_qa", "rate_answer", "delete_qa",
+				"search_past_qa");
 	}
 
 	// idempotencyKey는 선택이고, userId는 어느 도구도 입력으로 받지 않는다.
