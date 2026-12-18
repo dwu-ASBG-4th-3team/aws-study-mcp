@@ -233,6 +233,25 @@ class RecordStudyServiceTest {
 		verify(generation, times(2)).generate(anyString(), anyString());
 	}
 
+	@Test
+	void doesNotPrepareBatchWhenReducedSummaryStillExceedsTokenLimit() {
+		var first = message("first", List.of());
+		first.setAnswer("가".repeat(3_000));
+		when(messages.findUnrecorded("user", "session"))
+			.thenReturn(new MessageService.Unrecorded("previous", List.of(first)));
+		when(generation.generate(anyString(), anyString()))
+			.thenThrow(new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test"));
+		var study = service((user, session, key, prepare) -> {
+			prepare.get();
+			throw new AssertionError("토큰 한도를 넘으면 저장용 QA 묶음을 반환하면 안 됩니다.");
+		});
+
+		var error = assertThrows(ApiException.class, () -> study.save("user", "session", "key"));
+
+		assertEquals("COMMON_500", error.code().code());
+		verify(generation, times(2)).generate(anyString(), anyString());
+	}
+
 	private static MessageService.Unrecorded summaryInput(int totalLength) {
 		var first = message("first", List.of());
 		var last = message("last", List.of());
