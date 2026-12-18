@@ -1,0 +1,11 @@
+<!-- 인덱싱 Lambda 전용 로그 설정 (indexingLambdaZip이 zip 루트에 넣는다). 서버는 Spring Boot 기본 설정을 쓴다. -->
+<configuration>
+	<appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+		<encoder>
+			<pattern>%level %logger{36} %msg %kvp%n%ex</pattern>
+		</encoder>
+	</appender>
+	<root level="INFO">
+		<appender-ref ref="STDOUT" />
+	</root>
+</configuration>

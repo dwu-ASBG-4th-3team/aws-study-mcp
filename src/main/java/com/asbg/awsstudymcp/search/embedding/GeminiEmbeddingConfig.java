@@ -40,7 +40,7 @@ public class GeminiEmbeddingConfig {
 	 * 동기 호출이 GenAiIOException(재시도 가능)으로 끝난다. HttpOptions.timeout은 연결·읽기·쓰기에 각각
 	 * 적용돼 전체 시간을 보장하지 못하므로 쓰지 않는다.
 	 */
-	static Client createClient(GeminiEmbeddingProperties properties, HttpOptions.Builder httpOptions) {
+	public static Client createClient(GeminiEmbeddingProperties properties, HttpOptions.Builder httpOptions) {
 		OkHttpClient httpClient = new OkHttpClient.Builder()
 			.callTimeout(properties.timeout())
 			// 단계별 제한시간은 끄고 callTimeout 하나로 관리한다 (SDK 기본 클라이언트와 같은 설정).

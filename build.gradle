@@ -41,6 +41,10 @@ dependencies {
 	implementation 'software.amazon.awssdk:sqs'
 	implementation 'software.amazon.awssdk:s3'
 	implementation 'com.google.genai:google-genai:2.6.0'
+	// 인덱싱 Lambda (com.asbg.awsstudymcp.indexing). 서버는 쓰지 않는다.
+	implementation 'com.amazonaws:aws-lambda-java-core:1.2.3'
+	implementation 'com.amazonaws:aws-lambda-java-events:3.14.0'
+	implementation 'software.amazon.awssdk:secretsmanager'
 	testImplementation 'com.amazonaws:DynamoDBLocal:2.6.1'
 	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-validation-test'
@@ -54,4 +58,31 @@ tasks.named('test') {
 	environment 'DDB_LOCAL_TELEMETRY', '0'
 	// 셸에 큐 URL이 설정돼 있어도 테스트가 실제 SQS를 호출하지 않게 비운다.
 	environment 'INDEXING_QUEUE_URL', ''
+}
+
+// 인덱싱 Lambda 배포 패키지 (docs/indexing.md 6-4). 핸들러: com.asbg.awsstudymcp.indexing.IndexingHandler::handleRequest
+// 서버 전용 의존성(Spring 웹·MCP·Swagger 등)은 Lambda에서 쓰지 않으므로 뺀다.
+tasks.register('indexingLambdaZip', Zip) {
+	group = 'build'
+	description = '인덱싱 Lambda 배포용 zip을 만든다.'
+	archiveFileName = 'indexing-lambda.zip'
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	from(sourceSets.main.output.classesDirs) {
+		include 'com/asbg/awsstudymcp/indexing/**'
+		include 'com/asbg/awsstudymcp/search/IndexingEvent*'
+		include 'com/asbg/awsstudymcp/search/embedding/**'
+		include 'com/asbg/awsstudymcp/common/**'
+		include 'com/asbg/awsstudymcp/qa/enums/**'
+	}
+	into('lib') {
+		from(configurations.runtimeClasspath) {
+			exclude 'spring-*', 'tomcat-*', 'springdoc-*', 'swagger-*', 'mcp-*', 'micrometer-*', 'HdrHistogram-*',
+					'LatencyUtils-*', 'hibernate-validator-*', 'webjars-*', 'json-schema-validator-*',
+					'nimbus-jose-jwt-*', 'reactor-*', 'jakarta.validation-api-*', 'classgraph-*', 'antlr4-*',
+					'ST4-*', 'commons-logging-*', 'jtokkit-*', 'victools-*', 'jsonschema-*',
+					// AWS SDK 비동기 클라이언트와 Lambda가 호출하지 않는 서비스
+					'netty-*', 's3-2.*', 'sqs-*', 'aws-xml-protocol-*'
+		}
+	}
+	from('src/lambda/resources')
 }
