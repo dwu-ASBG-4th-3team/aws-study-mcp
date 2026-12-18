@@ -145,9 +145,13 @@ public class RecordStudyService {
 				}
 				var first = dialogue.getFirst();
 				int limit = Math.min(maxInputLength, TOKEN_RETRY_MAX_INPUT_LENGTH);
-				String question = StudyService.truncateContext(first.question(), limit / 2);
-				String answer = StudyService.truncateContext(first.answer(), limit - question.length());
-				var reduced = new RagAnswerService.ConversationTurn(question, answer);
+				var reduced = first;
+				if ((long) first.question().length() + first.answer().length() > limit) {
+					String question = StudyService.truncateContext(first.question(), limit / 2);
+					String answer = StudyService.truncateContext(first.answer(), limit - question.length());
+					reduced = new RagAnswerService.ConversationTurn(question, answer);
+				}
+				var retryDialogue = List.of(reduced);
 				if (dialogue.size() == 1 && first.equals(reduced)) {
 					throw e;
 				}
@@ -155,7 +159,7 @@ public class RecordStudyService {
 				var firstMessage = turns.getFirst();
 				var firstReferences = firstMessage.getReferenceQaIds();
 				int referenceCount = firstReferences == null ? 0 : new LinkedHashSet<>(firstReferences).size();
-				var records = StudyTiming.measure("dialogue_summary", () -> summarize(List.of(reduced), referenceCount));
+				var records = StudyTiming.measure("dialogue_summary", () -> summarize(retryDialogue, referenceCount));
 				return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(), firstMessage.getMessageId(), records);
 			}
 		} catch (GenerationException e) {

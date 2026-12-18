@@ -202,10 +202,15 @@ class RecordStudyServiceTest {
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));
 	}
 
-	@Test
-	void retriesTokenOverflowWithOnlyTheOldestMessage() {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void retriesTokenOverflowWithOnlyTheOldestMessage(boolean exceedsRetryLimit) {
 		var first = message("first", List.of("first-ref"));
-		first.setAnswer("가".repeat(3_000));
+		if (exceedsRetryLimit) {
+			first.setAnswer("가".repeat(3_000));
+		} else {
+			first.setQuestion("가".repeat(1_500));
+		}
 		var second = message("second", List.of("second-ref"));
 		when(messages.findUnrecorded("user", "session"))
 			.thenReturn(new MessageService.Unrecorded("previous", List.of(first, second)));
@@ -216,7 +221,9 @@ class RecordStudyServiceTest {
 				var turns = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt).path("messages");
 				assertEquals(1, turns.size());
 				assertEquals(first.getQuestion(), turns.get(0).path("question").asText());
-				assertEquals(2_000 - first.getQuestion().length(), turns.get(0).path("answer").asText().length());
+				int expectedAnswerLength = exceedsRetryLimit
+						? 2_000 - first.getQuestion().length() : first.getAnswer().length();
+				assertEquals(first.getAnswer().substring(0, expectedAnswerLength), turns.get(0).path("answer").asText());
 				return """
 					{"records":[{"question":"질문","answer":"답변"}]}
 					""";
