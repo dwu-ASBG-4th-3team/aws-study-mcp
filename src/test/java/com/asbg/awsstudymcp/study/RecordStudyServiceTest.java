@@ -197,6 +197,13 @@ class RecordStudyServiceTest {
 		verify(generation).generate(contains("최대 1개"), anyString());
 	}
 
+	// 98개를 넘으면 세션 갱신과 멱등성 저장을 더해 트랜잭션 한도(100개)를 넘는다.
+	@Test
+	void rejectsMaxRecordsAboveTransactionLimit() {
+		assertDoesNotThrow(() -> new RecordStudyService(messages, generation, null, 100, 98));
+		assertThrows(IllegalArgumentException.class, () -> new RecordStudyService(messages, generation, null, 100, 99));
+	}
+
 	private RecordStudyService service(RecordedStudyPersistence persistence) {
 		var beans = new StaticListableBeanFactory(Map.of("persistence", persistence));
 		return new RecordStudyService(messages, generation, beans.getBeanProvider(RecordedStudyPersistence.class));

@@ -11,7 +11,8 @@ spring:
         protocol: STATELESS
         instructions: >
           AWS CLF 학습 Q&A 노트입니다. 사용자가 AWS 개념을 질문하고 답을 받으면
-          save_qa로 기록할지 물어보세요. 기록한 Q&A의 이해도는 rate_answer로 남깁니다.
+          save_qa로 기록할지 물어보세요. ask_study로 받은 답변은 이미 저장되었으므로 save_qa로 다시 저장하지 않습니다.
+          기록한 Q&A의 이해도는 rate_answer로 남깁니다.
 
 app:
   study:

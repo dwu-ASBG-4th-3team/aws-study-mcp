@@ -443,7 +443,11 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 | 멱등성 키 | `key` | String | 복합 PK, 필수 | 요청의 `idempotencyKey` |
 | Q&A ID | `qaId` | String | FK, 선택 | 단일 QA 저장 요청의 결과 ID |
 | Q&A ID 목록 | `qaIds` | List of String | 선택 | 기록으로 저장 요청으로 생성된 QA ID 목록 |
-| 만료 시각 | `expiresAt` | Number | 필수, TTL | 생성 시각 + 24시간, Epoch Seconds |
+| 출처 세션 ID | `sessionId` | String | 선택 | 기록으로 저장 전용. 키를 처음 사용한 세션. QA가 삭제된 뒤에도 다른 세션의 재사용을 409로 구분 |
+| 질문 해시 | `questionHash` | String | 선택 | `ask_study` 전용. 앞뒤 공백을 제거한 질문의 SHA-256 |
+| 선점 토큰 | `ownerToken` | String | 선택 | `ask_study`가 처리 중인 동안에만 저장 |
+| 인용 기록 목록 | `sources` | List of String | 선택 | `ask_study` 전용. 재시도 응답에 사용 |
+| 만료 시각 | `expiresAt` | Number | 필수, TTL | 생성 시각 + 24시간(`ask_study` 처리 중에는 5분), Epoch Seconds |
 
 **DynamoDB 키 구조**
 
@@ -466,6 +470,9 @@ MESSAGE는 세션 대화의 질문·답변 한 턴을 저장하는 엔티티이�
 - 단일 Q&A 저장 성공 시 생성된 `qaId`를 기록한다.
 - "기록으로 저장" 요청 성공 시 생성된 모든 QA ID를 `qaIds`에 기록한다. 생성된 QA가 한 건인 경우에도 `qaIds`를 사용한다.
 - 요청 유형에 따라 `qaId`와 `qaIds` 중 해당하는 속성만 저장한다.
+- `ask_study`는 답변 생성 전에 `qaId` 없이 `questionHash`, `ownerToken`으로 키를 선점하고 만료를 5분으로 둔다.
+- `ask_study`의 생성이 실패하면 선점한 레코드를 삭제한다. 생성에 성공하면 QA 저장과 함께 `qaId`, `sources`를 기록하고 만료를 24시간으로 바꾼다(`ownerToken`이 일치할 때만).
+- 같은 키의 요청이 처리 중이거나 질문이 다르면 충돌로 처리한다.
 - Q&A 저장과 멱등성 키 저장은 트랜잭션으로 처리한다.
 - "기록으로 저장" 요청은 생성된 QA 저장, 멱등성 키 저장 및 SESSION의 `lastRecordedMessageId` 갱신을 동일 트랜잭션으로 처리한다.
 - 동시 기록 저장 요청에 대해서는 멱등성 키 검사와 `lastRecordedMessageId` 조건부 갱신을 함께 적용한다.
