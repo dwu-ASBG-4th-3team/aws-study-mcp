@@ -26,6 +26,8 @@ final class StudyTiming {
 				.addKeyValue("durationMs", elapsedMs(started));
 			if (failure instanceof ApiException apiError) {
 				event.addKeyValue("errorCode", apiError.code().code());
+			} else if (failure instanceof GenerationException generationError) {
+				event.addKeyValue("errorCode", generationError.getCode().name());
 			}
 			event.log("AI 처리 단계");
 			throw failure;
