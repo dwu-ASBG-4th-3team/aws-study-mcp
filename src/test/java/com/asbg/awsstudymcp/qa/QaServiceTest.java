@@ -2,6 +2,7 @@ package com.asbg.awsstudymcp.qa;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import com.asbg.awsstudymcp.common.ApiException;
 import com.asbg.awsstudymcp.common.CommonErrorCode;
 import com.asbg.awsstudymcp.common.Keys;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import com.asbg.awsstudymcp.support.LocalDynamoDb;
 
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -33,7 +35,7 @@ class QaServiceTest {
 	private static DynamoDbTable<QaItem> table;
 	private static DynamoDbQaRepository repository;
 
-	private final QaService service = new QaService(repository);
+	private final QaService service = new QaService(repository, mock(IndexingPublisher.class));
 
 	@BeforeAll
 	static void startDynamoDb() {

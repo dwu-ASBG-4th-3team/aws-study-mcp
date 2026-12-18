@@ -26,6 +26,7 @@ import com.asbg.awsstudymcp.qa.dto.res.FeedbackRes;
 import com.asbg.awsstudymcp.qa.enums.Domain;
 import com.asbg.awsstudymcp.qa.enums.Rating;
 import com.asbg.awsstudymcp.qa.exception.QaErrorCode;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import com.asbg.awsstudymcp.support.LocalDynamoDb;
 
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
@@ -189,7 +190,7 @@ class QaRatingTest {
 	}
 
 	private static QaService service(DynamoDbClient client, Instant now) {
-		return new QaService(new DynamoDbQaRepository(enhanced, client, table),
+		return new QaService(new DynamoDbQaRepository(enhanced, client, table), mock(IndexingPublisher.class),
 				Clock.fixed(now, ZoneOffset.UTC));
 	}
 

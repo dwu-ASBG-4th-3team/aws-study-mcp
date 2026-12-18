@@ -66,8 +66,9 @@ MessageItem saved = messageService.save(userId, sessionId, question, answer, ref
 | `getAnswer()` | `String` | 앞뒤 공백을 제거해 저장한 답변 |
 | `getReferenceCount()` | `Integer` | 중복 제거한 참고 QA 수 |
 | `getReferenceQaIds()` | `List<String>` | 참고 QA ID. 없으면 빈 목록. 내부 데이터라 응답에 넣지 않는다. |
-| `getCreatedAt()` | `Instant` | 저장 시각. 응답에는 `Timestamps.format(...)`으로 바꿔 넣는다. |
+| `getCreatedAt()` | `Instant` | 논리적 저장 시각(아래 참고). 응답에는 `Timestamps.format(...)`으로 바꿔 넣는다. |
 
+- MESSAGE의 `createdAt`은 실제 시계 값이 아니라 **세션 안에서 순서를 보장하는 논리적 시각**이다. 현재 시각이 세션의 `updatedAt`보다 뒤면 현재 시각(밀리초)이고, 아니면 `updatedAt + 1ms`다. 서버 간 시계 차이가 있으면 호출자의 현재 시각보다 미래일 수 있다. 상세 조회 응답의 `messages[].createdAt`도 같은 값이다.
 - `getPk()`, `getSk()`는 DynamoDB 키라서 사용하지 않는다.
 - 질문 API 응답을 상세 조회의 메시지와 같은 모양(`messageId`, `question`, `answer`, `referenceCount`, `createdAt`)으로 하려면 `session.dto.res.MessageRes.from(saved)`를 그대로 쓸 수 있다.
 

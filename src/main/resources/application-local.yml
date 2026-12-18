@@ -10,9 +10,4 @@ logging:
       console: ""
   pattern:
     console: "%d{HH:mm:ss.SSS} %5p [%X{requestId:-}] %logger{36} : %m %kvp%n%wEx"
-# Swagger UI: http://localhost:8080/swagger-ui.html
-springdoc:
-  api-docs:
-    enabled: true
-  swagger-ui:
-    enabled: true
+# Swagger UI: http://localhost:8080/api/swagger-ui.html

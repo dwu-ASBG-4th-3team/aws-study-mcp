@@ -18,6 +18,7 @@ import com.asbg.awsstudymcp.qa.QaRepository;
 import com.asbg.awsstudymcp.qa.QaService;
 import com.asbg.awsstudymcp.qa.enums.Domain;
 import com.asbg.awsstudymcp.qa.enums.Rating;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
@@ -28,7 +29,7 @@ class QaToolsTest {
 
 	private final QaRepository repository = mock(QaRepository.class);
 	private final QaTools tools = new QaTools(
-			new QaService(repository), () -> "user-a", JsonMapper.builder().build());
+			new QaService(repository, mock(IndexingPublisher.class)), () -> "user-a", JsonMapper.builder().build());
 
 	@Test
 	void awsErrorDetailIsNotExposed() {

@@ -626,6 +626,8 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 - Athena는 Glue Data Catalog의 메타데이터를 참조하여 S3의 Export 데이터를 직접 조회한다.
 - 별도의 Glue ETL Job은 사용하지 않는다.
 - 학습 분석은 삭제되지 않은 QA 레코드를 대상으로 수행한다.
+- INT-005 사용자 식별과 QA 집계는 구분한다. Export에 `USER#` 파티션이 남아 있다면 QA가 0건이어도 사용자를 식별할 수 있다. QA 외의 행은 질문 수에 포함하지 않는다.
+- 단건 QA의 물리 삭제로 사용자 파티션의 마지막 행까지 사라지면 현재 Export만으로는 해당 사용자를 식별할 수 없다. 이 경우 과거 `latest.json`이 남을 수 있다. 0건 결과로 갱신할 대상 명단의 공급원과 전체 삭제 사용자 제외 규칙은 미확정이다. [재현 및 제약](../analytics/README.md)
 - SESSION, MESSAGE, FEEDBACK_HISTORY, IDEMPOTENCY는 학습 분석의 직접적인 집계 대상에서 제외한다.
 - `EXTERNAL_AI`, `USER`, `INTERNAL_AI` 출처의 활성 QA를 학습 분석 대상에 포함한다.
 - 웹 AI 대화만 진행하고 "기록으로 저장"을 수행하지 않은 경우 해당 MESSAGE는 학습 분석에 반영하지 않는다.
