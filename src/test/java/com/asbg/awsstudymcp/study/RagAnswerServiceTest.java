@@ -151,6 +151,40 @@ class RagAnswerServiceTest {
 		assertEquals(List.of(), answer.sources());
 	}
 
+	@Test
+	void keepsNewestTurnAndFirstReferenceWhenReducingContext() {
+		var repository = mock(QaRepository.class);
+		doReturn(Optional.of(qa("first", "user", null))).when(repository).find("user", "first");
+		doReturn(Optional.of(qa("second", "user", null))).when(repository).find("user", "second");
+		var attempts = new java.util.concurrent.atomic.AtomicInteger();
+		var service = service((user, query) -> new SearchResult(List.of(hit("first"), hit("second"))),
+				repository, (instruction, prompt) -> {
+					var input = tools.jackson.databind.json.JsonMapper.builder().build().readTree(prompt);
+					var turns = input.path("recentMessages");
+					var references = input.path("references");
+					if (attempts.incrementAndGet() == 1) {
+						assertEquals(2, turns.size());
+						assertEquals(2, references.size());
+						throw new GenerationException(GenerationException.Code.AI_INPUT_TOO_LARGE, "test");
+					}
+					assertEquals(1, turns.size());
+					assertEquals("최신 질문", turns.get(0).path("question").asText());
+					assertEquals(1, references.size());
+					assertEquals("first", references.get(0).path("qaId").asText());
+					return """
+						{"answer":"답변","sources":["first","second"]}
+						""";
+				});
+
+		var answer = service.generate("user", "현재 질문", List.of(
+				new RagAnswerService.ConversationTurn("오래된 질문", "답변"),
+				new RagAnswerService.ConversationTurn("최신 질문", "답변")));
+
+		assertEquals(2, attempts.get());
+		assertEquals(List.of("first"), answer.referenceQaIds());
+		assertEquals(List.of("first"), answer.sources());
+	}
+
 	private static SearchHit hit(String id) {
 		return new SearchHit(id, "질문", "preview", Domain.TECH, List.of(), null, Verification.VERIFIED, null);
 	}
