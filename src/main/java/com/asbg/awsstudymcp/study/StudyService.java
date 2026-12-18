@@ -17,6 +17,17 @@ public class StudyService {
         this.generationProvider = generationProvider;
     }
 
+    static String truncateContext(String text, int limit) {
+        if (text == null || text.length() <= limit) {
+            return text;
+        }
+        int end = limit;
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
     public JsonNode generateAnswer(String systemInstruction, String prompt) {
         String generatedJson = generationProvider.generate(systemInstruction, prompt);
         JsonNode response = jsonMapper.readTree(generatedJson);
