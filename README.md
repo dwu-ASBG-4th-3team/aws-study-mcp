@@ -157,7 +157,7 @@ try {
 }
 ```
 
-호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 실제 MCP QA 자동 저장 및 REST-015 일괄 저장·인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정이 남아 있다.
+호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 실제 MCP QA 자동 저장 및 REST-015 일괄 저장·인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정이 남아 있다.
 
 ## 👥 팀원별 역할
 
