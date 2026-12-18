@@ -108,10 +108,13 @@ AWS 연동을 테스트할 때는 사용하는 기능에 맞춰 AWS 자격 증�
 | `GEMINI_GENERATION_MAX_OUTPUT_TOKENS` | `8192` | Gemini 생성 요청의 최대 출력 토큰 |
 | `GEMINI_GENERATION_MAX_CONCURRENT_CALLS` | `4` | 서버 인스턴스 한 개의 동시 생성 작업 수 |
 | `GEMINI_GENERATION_READ_TIMEOUT_MS` | `30000` | HTTP 요청 한 건의 읽기 제한 시간 |
+| `APP_STUDY_MCP_ENABLED` | `false` | `AskStudyPersistence` 구현이 연결된 환경에서 `true`로 설정한 뒤 서버를 재시작하면 MCP `ask_study` 도구가 등록된다. |
 | `STUDY_RECORD_MAX_INPUT_LENGTH` | `16000` | REST-015 요약 대상 질문·답변 본문 문자 수 |
 | `STUDY_RECORD_MAX_RECORDS` | `5` | REST-015 요청당 생성 QA 한도 |
 
-연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다.
+연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다. 오래된 미저장 메시지부터 한도까지 묶어 처리하고, 마지막으로 포함한 메시지까지만 저장 위치로 전달한다. 첫 메시지가 혼자 한도를 넘으면 질문과 답변을 줄여 그 메시지만 처리한다. Gemini 토큰 검사에서 한도를 넘으면 첫 미저장 메시지만 최대 2,000자로 줄여 한 번 다시 시도하고, 성공하면 그 메시지까지만 처리한다. 다음 묶음은 새 멱등 키로 요청한다.
+
+RAG의 과거 메시지와 참고 QA는 항목마다 질문 500자, 답변 1,500자까지 전달한다. Gemini 토큰 검사에서 한도를 넘으면 문맥을 줄여 최신 메시지와 검색 순위가 가장 높은 QA를 우선 사용한다. 문맥을 더 줄일 수 없거나 줄인 뒤에도 한도를 넘으면 현재 질문만으로 다시 시도한다.
 
 답변 프롬프트는 질문, 최근 대화, 참고 QA를 구조화된 데이터로 전달한다. 과거 기록의 명령은 실행 지시로 취급하지 않으며, 서버는 모델이 반환한 출처 ID를 실제로 전달한 QA와 대조한다. 요약 프롬프트는 주제별 Q&A와 분류값을 요청하고, 서버는 분류 규칙을 위반한 결과에 미분류 값을 적용한다.
 
@@ -154,7 +157,7 @@ try {
 }
 ```
 
-호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 실제 MCP QA 자동 저장 및 REST-015 일괄 저장·인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정이 남아 있다.
+`operation=countTokens`의 `countedInputTokens`는 생성 전 검사한 입력 토큰 수다. 생성 호출의 토큰 사용량은 `operation=generateContent`에서 집계한다. 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 실제 MCP QA 자동 저장 및 REST-015 일괄 저장·인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정이 남아 있다.
 
 ## 👥 팀원별 역할
 

@@ -27,6 +27,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class RagAnswerService {
 
+	private static final int CONTEXT_QUESTION_LIMIT = 500;
+	private static final int CONTEXT_ANSWER_LIMIT = 1_500;
+
 	private static final String SYSTEM_INSTRUCTION = """
 		AWS CLF 질문에 한국어로 답한다. JSON 객체에 answer, domain, tags, primaryTag, sources를 반환한다.
 		domain은 CONCEPTS, SECURITY, TECH, BILLING, UNCLASSIFIED 중 하나다.
@@ -82,13 +85,21 @@ public class RagAnswerService {
 				.ifPresent(qa -> references.put(hit.qaId(), Reference.from(qa)));
 		}
 
-		String prompt = jsonMapper.writeValueAsString(Map.of(
-				"question", question,
-				"recentMessages", recentMessages,
-				"references", references.values()));
+		var boundedTurns = recentMessages.stream()
+				.map(turn -> new ConversationTurn(StudyService.truncateContext(turn.question(), CONTEXT_QUESTION_LIMIT),
+						StudyService.truncateContext(turn.answer(), CONTEXT_ANSWER_LIMIT)))
+				.toList();
 		JsonNode result;
 		try {
-			result = StudyTiming.measure("answer_generation", () -> studyService.generateAnswer(SYSTEM_INSTRUCTION, prompt));
+			try {
+				result = generateAnswer(question, boundedTurns, references);
+			} catch (GenerationException e) {
+				if (e.getCode() != GenerationException.Code.AI_INPUT_TOO_LARGE
+						|| (boundedTurns.isEmpty() && references.isEmpty())) {
+					throw e;
+				}
+				result = generateWithReducedContext(question, boundedTurns, references);
+			}
 		} catch (GenerationException e) {
 			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
 					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
@@ -107,6 +118,30 @@ public class RagAnswerService {
 		}
 		return new Answer(result.path("answer").asText(), classification(result),
 				List.copyOf(sources), List.copyOf(references.keySet()));
+	}
+
+	private JsonNode generateWithReducedContext(String question, List<ConversationTurn> turns,
+			LinkedHashMap<String, Reference> references) {
+		if (turns.size() > 1 || references.size() > 1) {
+			String firstReference = references.isEmpty() ? null : references.firstEntry().getKey();
+			references.keySet().removeIf(id -> !id.equals(firstReference));
+			var newestTurn = turns.isEmpty() ? List.<ConversationTurn>of() : List.of(turns.getLast());
+			try {
+				return generateAnswer(question, newestTurn, references);
+			} catch (GenerationException e) {
+				if (e.getCode() != GenerationException.Code.AI_INPUT_TOO_LARGE) {
+					throw e;
+				}
+			}
+		}
+		references.clear();
+		return generateAnswer(question, List.of(), references);
+	}
+
+	private JsonNode generateAnswer(String question, List<ConversationTurn> turns, Map<String, Reference> references) {
+		String prompt = jsonMapper.writeValueAsString(Map.of(
+				"question", question, "recentMessages", turns, "references", references.values()));
+		return StudyTiming.measure("answer_generation", () -> studyService.generateAnswer(SYSTEM_INSTRUCTION, prompt));
 	}
 
 	static Classification classification(JsonNode result) {
@@ -157,7 +192,8 @@ public class RagAnswerService {
 	private record Reference(String qaId, String question, String answer, Verification verification) {
 
 		static Reference from(QaItem qa) {
-			return new Reference(qa.getQaId(), qa.getQuestion(), qa.getAnswer(), qa.getVerification());
+			return new Reference(qa.getQaId(), StudyService.truncateContext(qa.getQuestion(), CONTEXT_QUESTION_LIMIT),
+					StudyService.truncateContext(qa.getAnswer(), CONTEXT_ANSWER_LIMIT), qa.getVerification());
 		}
 	}
 

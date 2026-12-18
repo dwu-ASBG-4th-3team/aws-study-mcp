@@ -35,16 +35,22 @@ class GeminiGenerationProviderTest {
                 GenerationException.Code.AI_GENERATION_FAILED);
     }
 
-    @Test
-    void rejectsInputOverTokenLimitWithoutCallingGeneration() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "24577, AI_INPUT_TOO_LARGE",
+            "18446744073709551616, AI_GENERATION_FAILED"
+    })
+    void rejectsOverLimitOrUnrepresentableInputCountWithoutCallingGeneration(
+            String totalTokens, GenerationException.Code expectedCode) {
         var builder = RestClient.builder().baseUrl("https://generativelanguage.googleapis.com");
         var server = MockRestServiceServer.bindTo(builder).build();
         var provider = new GeminiGenerationProvider(builder.build(), "test-key", "gemini-3.5-flash-lite");
         server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:countTokens"))
                 .andExpect(jsonPath("$.generateContentRequest.systemInstruction.parts[0].text").value("system"))
-                .andRespond(withSuccess("{\"totalTokens\": 24577}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("{\"totalTokens\": " + totalTokens + "}", MediaType.APPLICATION_JSON));
 
-        assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+        var error = assertThrows(GenerationException.class, () -> provider.generate("system", "question"));
+        assertEquals(expectedCode, error.getCode());
         server.verify();
     }
 
@@ -133,6 +139,13 @@ class GeminiGenerationProviderTest {
             provider.generate("private-instruction", "private-question");
 
             assertEquals(2, appender.list.size());
+            var count = appender.list.getFirst();
+            var countFields = new java.util.HashMap<String, Object>();
+            count.getKeyValuePairs().forEach(pair -> countFields.put(pair.key, pair.value));
+            assertEquals("countTokens", countFields.get("operation"));
+            assertEquals(12L, countFields.get("countedInputTokens"));
+            assertFalse(countFields.containsKey("inputTokens"));
+
             var generation = appender.list.getLast();
             var fields = new java.util.HashMap<String, Object>();
             generation.getKeyValuePairs().forEach(pair -> fields.put(pair.key, pair.value));
@@ -143,7 +156,7 @@ class GeminiGenerationProviderTest {
             assertEquals(3L, fields.get("thinkingTokens"));
             assertEquals(20L, fields.get("totalTokens"));
             assertTrue((Long) fields.get("durationMs") >= 0);
-            String logged = generation.getFormattedMessage() + fields;
+            String logged = count.getFormattedMessage() + countFields + generation.getFormattedMessage() + fields;
             for (String secret : java.util.List.of("test-secret-key", "private-instruction", "private-question", "private-answer")) {
                 assertFalse(logged.contains(secret));
             }

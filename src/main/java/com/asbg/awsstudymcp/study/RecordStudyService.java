@@ -30,6 +30,7 @@ public class RecordStudyService {
 	static final int DEFAULT_MAX_RECORDS = 5;
 	// 트랜잭션 한도 100개에서 세션 갱신과 멱등성 저장 2개를 뺀 값
 	static final int MAX_RECORDS_LIMIT = 98;
+	private static final int TOKEN_RETRY_MAX_INPUT_LENGTH = 2_000;
 
 	private static final String PROMPT = """
 		AWS CLF 학습 대화를 주제별 복습 기록으로 요약한다.
@@ -112,20 +113,64 @@ public class RecordStudyService {
 		var dialogue = new ArrayList<RagAnswerService.ConversationTurn>();
 		var references = new LinkedHashSet<String>();
 		long inputLength = 0;
+		String lastMessageId = null;
 		for (var turn : turns) {
-			inputLength += (long) turn.getQuestion().length() + turn.getAnswer().length();
-			if (inputLength > maxInputLength) {
-				throw new ApiException(CommonErrorCode.VALIDATION_FAILED, "대화 요약 입력은 " + maxInputLength + "자 이하여야 합니다.");
+			String question = turn.getQuestion();
+			String answer = turn.getAnswer();
+			long turnLength = (long) question.length() + answer.length();
+			if (inputLength + turnLength > maxInputLength) {
+				if (!dialogue.isEmpty()) {
+					break;
+				}
+				// 단일 메시지가 한도를 넘으면 질문과 답변의 일부로 먼저 처리한다.
+				question = StudyService.truncateContext(question, maxInputLength / 2);
+				answer = StudyService.truncateContext(answer, maxInputLength - question.length());
+				dialogue.add(new RagAnswerService.ConversationTurn(question, answer));
+				lastMessageId = turn.getMessageId();
+				if (turn.getReferenceQaIds() != null) {
+					references.addAll(turn.getReferenceQaIds());
+				}
+				break;
 			}
-			dialogue.add(new RagAnswerService.ConversationTurn(turn.getQuestion(), turn.getAnswer()));
+			inputLength += turnLength;
+			dialogue.add(new RagAnswerService.ConversationTurn(question, answer));
+			lastMessageId = turn.getMessageId();
 			if (turn.getReferenceQaIds() != null) {
 				references.addAll(turn.getReferenceQaIds());
 			}
 		}
 
-		var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
-		return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(),
-				turns.getLast().getMessageId(), records);
+		try {
+			try {
+				var records = StudyTiming.measure("dialogue_summary", () -> summarize(dialogue, references.size()));
+				return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(), lastMessageId, records);
+			} catch (GenerationException e) {
+				if (e.getCode() != GenerationException.Code.AI_INPUT_TOO_LARGE) {
+					throw e;
+				}
+				var first = dialogue.getFirst();
+				int limit = Math.min(maxInputLength, TOKEN_RETRY_MAX_INPUT_LENGTH);
+				var reduced = first;
+				if ((long) first.question().length() + first.answer().length() > limit) {
+					String question = StudyService.truncateContext(first.question(), limit / 2);
+					String answer = StudyService.truncateContext(first.answer(), limit - question.length());
+					reduced = new RagAnswerService.ConversationTurn(question, answer);
+				}
+				var retryDialogue = List.of(reduced);
+				if (dialogue.size() == 1 && first.equals(reduced)) {
+					throw e;
+				}
+
+				var firstMessage = turns.getFirst();
+				var firstReferences = firstMessage.getReferenceQaIds();
+				int referenceCount = firstReferences == null ? 0 : new LinkedHashSet<>(firstReferences).size();
+				var records = StudyTiming.measure("dialogue_summary", () -> summarize(retryDialogue, referenceCount));
+				return new RecordedStudyPersistence.Batch(snapshot.lastRecordedMessageId(), firstMessage.getMessageId(), records);
+			}
+		} catch (GenerationException e) {
+			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
+					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
+		}
 	}
 
 	private List<RecordedStudyPersistence.GeneratedQa> summarize(
@@ -133,9 +178,6 @@ public class RecordStudyService {
 		JsonNode result;
 		try {
 			result = json.readTree(generation.generate(PROMPT.formatted(maxRecords), json.writeValueAsString(Map.of("messages", dialogue))));
-		} catch (GenerationException e) {
-			throw new ApiException(e.getCode() == GenerationException.Code.AI_RATE_LIMITED
-					? CommonErrorCode.RATE_LIMITED : CommonErrorCode.INTERNAL_ERROR);
 		} catch (JacksonException e) {
 			throw invalidSummary();
 		}

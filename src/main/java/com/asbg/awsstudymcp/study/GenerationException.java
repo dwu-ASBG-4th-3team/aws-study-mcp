@@ -4,6 +4,7 @@ public class GenerationException extends RuntimeException {
 
     public enum Code {
         AI_RATE_LIMITED,
+        AI_INPUT_TOO_LARGE,
         AI_GENERATION_FAILED
     }
 

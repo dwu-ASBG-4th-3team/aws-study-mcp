@@ -16,6 +16,7 @@ import com.asbg.awsstudymcp.qa.enums.Rating;
 import com.asbg.awsstudymcp.qa.enums.Source;
 import com.asbg.awsstudymcp.qa.enums.Verification;
 import com.asbg.awsstudymcp.qa.exception.QaErrorCode;
+import com.asbg.awsstudymcp.search.IndexingPublisher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -39,15 +40,17 @@ public class QaService {
 	private static final int MAX_QA_ID_LENGTH = 100;
 
 	private final QaRepository repository;
+	private final IndexingPublisher indexingPublisher;
 	private final Clock clock;
 
 	@Autowired
-	public QaService(QaRepository repository) {
-		this(repository, Clock.systemUTC());
+	public QaService(QaRepository repository, IndexingPublisher indexingPublisher) {
+		this(repository, indexingPublisher, Clock.systemUTC());
 	}
 
-	QaService(QaRepository repository, Clock clock) {
+	QaService(QaRepository repository, IndexingPublisher indexingPublisher, Clock clock) {
 		this.repository = repository;
+		this.indexingPublisher = indexingPublisher;
 		this.clock = clock;
 	}
 
@@ -77,12 +80,18 @@ public class QaService {
 		record.setVerification(Verification.UNVERIFIED);
 		if (idempotencyKey == null) {
 			repository.save(record);
-			return SaveResult.from(record);
+			return saved(record);
 		}
 		IdempotencyItem idempotency = IdempotencyItem.forSingle(userId, idempotencyKey, record.getQaId(), now);
 		return repository.saveIfKeyUnused(record, idempotency, now)
 			.map(used -> previousResult(used, record))
-			.orElseGet(() -> SaveResult.from(record));
+			.orElseGet(() -> saved(record));
+	}
+
+	// 새 기록을 저장한 경우에만 인덱싱을 요청한다. 멱등 재요청은 여기를 거치지 않는다.
+	private SaveResult saved(QaItem record) {
+		indexingPublisher.upsert(record.getUserId(), record.getQaId());
+		return SaveResult.from(record);
 	}
 
 	// 이미 처리한 키의 결과. 삭제된 기록은 다시 만들지 않는다.
@@ -136,6 +145,7 @@ public class QaService {
 		}
 		QaItem record = repository.updateRating(userId, qaId, rating, Instant.now(clock))
 			.orElseThrow(QaService::notFound);
+		indexingPublisher.updateMeta(userId, qaId);
 		return new FeedbackRes(qaId, record.getLatestFeedback(), Timestamps.format(record.getUpdatedAt()));
 	}
 
@@ -144,6 +154,7 @@ public class QaService {
 		if (!repository.delete(userId, qaId)) {
 			throw notFound();
 		}
+		indexingPublisher.delete(userId, qaId);
 		return new DeleteResult(qaId, true);
 	}
 

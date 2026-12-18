@@ -58,6 +58,7 @@ public class MessageService {
 
 	// 답변이 정상 완료된 턴 하나를 저장하고 세션의 updatedAt(첫 메시지면 제목도)을 함께 바꾼다.
 	// referenceQaIds는 실제 AI 입력 문맥에 넣은 QA만 넘긴다. 삭제·WRONG QA 제외는 호출자 책임이다.
+	// 반환하는 createdAt은 논리적 시각이다. 세션의 updatedAt이 현재 시각 이후면 updatedAt + 1ms라서 미래 시각일 수 있다.
 	public MessageItem save(String userId, String sessionId, String question, String answer,
 			List<String> referenceQaIds) {
 		SessionIds.require(sessionId);
@@ -97,8 +98,12 @@ public class MessageService {
 	}
 
 	// 질문 앞 30자(코드 포인트 기준). 줄바꿈은 공백으로 바꾼다.
+	// 정리한 결과가 비면(예: 질문이 U+0085 하나뿐) null을 돌려줘 기본 제목을 유지한다.
 	private static String titleFrom(String question) {
 		String line = question.replaceAll("\\R", " ").strip();
+		if (line.isEmpty()) {
+			return null;
+		}
 		if (line.codePointCount(0, line.length()) <= AUTO_TITLE_LENGTH) {
 			return line;
 		}
