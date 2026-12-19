@@ -53,21 +53,20 @@ test-analytics-01, test-analytics-02, test-analytics-empty는 정확히 이 ID�
 Athena 엔진 3과 쿼리당 100MB 제한을 확인했다. raw/snapshots/와 athena-output/는 7일 후 만료되므로
 이후 동일 배치 복구가 제한된다. results/users/ 및 batch-state/는 자동 만료되지 않는다.
 Start, Check, Result Lambda 모두 VPC 미연결로 확정했다. 별도 VPC, Subnet, Security Group 설정은 필요 없다.
-AWS 서비스 접근에 필요한 IAM 권한은 확인 대기 중이다. 검증 모드에서도 S3 목록 조회와 기존 결과 읽기 권한이 필요하다.
-배포 후 파이프라인이 정상 실행되는지 검증하고 결과를 ⑦ 웹·배포 경로 담당자에게 공유한다.
 
-## Gate A3 검증
+## Gate A3 배포 및 검증 현황
 
-Python 3.13에서 운영 문서의 의존성을 설치한 뒤 저장소 루트에서 `python -B -m unittest discover -s analytics`를 실행한다.
-테스트는 AWS를 모의 호출한다. SQL 재검증에는 원본 Athena CSV와 fixture에서 재구성한 합성 CSV를 구분한다.
-세 함수 모두 ANALYTICS_PUBLISH=false로 유지한다. COMPLETED와 mode=validate는 검증 완료이며 게시 건수는 0이다.
-AWS에서 Start를 직접 호출하면 이 설정에서도 Export, 상태 저장, Glue 변경, Athena와 일회성 예약이 실행된다.
-같은 KST 날짜의 종료 배치는 재사용할 수 없다. 운영 게시와 정기 실행은 보류한다.
-Gate A3의 Lambda, Scheduler 예약, 게시 제한과 복구 절차는 [파이프라인 운영 문서](../docs/analytics-pipeline.md)를 참조한다.
+2026-12-19 KST 운영 기록 기준으로 공통 ZIP을 Start, Check, Result에 배포했다.
+세 함수 모두 `ANALYTICS_PUBLISH=true`로 전환했다. default 그룹에서 일일 분석(03:00 KST)과
+복구 점검(2분 간격)을 활성화했다. 로그 보존 기간은 7일이며 분석 경보 6개를 추가했다.
 
-기존 Check 함수는 내부 이벤트 `{"eventType":"ANALYTICS_BATCH_RECOVERY_CHECK"}`도 처리한다.
-default 그룹의 clfqa-dev-analytics-recovery-check 반복 예약 1개를 2분 간격으로 추가할 예정이다.
-일회성 예약과 점검 전달은 최대 3회 재시도, 이벤트 수명 180초를 적용한다.
-SCHEDULER_ROLE_ARN은 `arn:aws:iam::202111353453:role/clfqa-dev-analytics-scheduler-role`이다.
-배포 전 `python analytics/inspect_batch.py <상태파일>`로 대기 여부와 복구 대상을 확인한다.
-점검은 여러 날짜와 Glue 잠금 소유자를 검사한다. 게시 모드를 바꾸지 않으며 AWS 실행은 아직 검증하지 않았다.
+전환 전 `analytics-20261219`는 오전 3시 스냅샷으로 실행해 5분 56초 만에 COMPLETED로 종료했다.
+Export 28건 중 분석 대상은 0명이었다. 실제 사용자 JSON 생성과 게시, 장애 복구 및 SNS 수신은 아직 검증하지 않았다.
+12월 20일 첫 정기 게시부터 QA 4건과 미저장 메시지 제외, 이후 변경·삭제 반영을 확인한다.
+
+- 검증 모드(`false`)도 Export, 상태 저장, Glue 변경, Athena 및 예약을 실행한다. 사용자별 최종 JSON 쓰기만 차단한다.
+- 같은 KST 날짜의 종료 배치는 재사용하지 않는다. 정기 실행과 수동 실행을 같은 날짜에 겹치지 않게 한다.
+- Python 3.13에서 운영 문서의 의존성을 설치한 뒤 저장소 루트에서 `python -B -m unittest discover -s analytics`로 AWS 모의 테스트를 실행한다.
+- 복구 판단에는 보호된 상태 사본과 `python analytics/inspect_batch.py <상태파일>`을 사용한다.
+
+[파이프라인 운영 문서](../docs/analytics-pipeline.md)에서 배포 설정, 검증 결과, 일정과 장애 대응 절차를 확인한다.
