@@ -51,13 +51,18 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
+		String path = request.getRequestURI().substring(request.getContextPath().length());
+		// /api/../mcp 같은 변형도 API 토큰으로 통과하지 않도록 모호한 경로는 MCP audience를 검사한다.
+		boolean apiRequest = isApiRequest(path);
 		try {
-			String sub = verifier.extractSub(request.getHeader(HttpHeaders.AUTHORIZATION));
+			String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+			String sub = apiRequest ? verifier.extractSub(header)
+					: verifier.extractSubForResource(header, metadata.resource());
 			request.setAttribute(CognitoCurrentUserProvider.USER_ID_ATTRIBUTE, sub);
 		}
 		catch (ApiException e) {
 			response.setStatus(e.code().httpStatus());
-			if (isMcpRequest(request)) {
+			if (!apiRequest) {
 				if (e.code() == CommonErrorCode.UNAUTHORIZED) {
 					response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
 							"Bearer resource_metadata=\"" + metadata.metadataUrl() + "\"");
@@ -75,9 +80,10 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 		chain.doFilter(request, response);
 	}
 
-	private static boolean isMcpRequest(HttpServletRequest request) {
-		String path = request.getRequestURI().substring(request.getContextPath().length());
-		return path.equals("/mcp") || path.startsWith("/mcp/") || path.equals("/sse") || path.startsWith("/sse/");
+	private static boolean isApiRequest(String path) {
+		return (path.equals("/api") || path.startsWith("/api/"))
+				&& !path.contains("..") && !path.contains(";") && !path.contains("%")
+				&& !path.contains("\\") && !path.contains("//");
 	}
 
 }
