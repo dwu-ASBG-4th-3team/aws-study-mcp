@@ -123,7 +123,7 @@ public class IndexingHandler implements RequestHandler<SQSEvent, SQSBatchRespons
 		}
 	}
 
-	private static String required(Function<String, String> env, String name) {
+	static String required(Function<String, String> env, String name) {
 		String value = env.apply(name);
 		if (value == null || value.isBlank()) {
 			throw new IllegalStateException("환경변수가 없습니다: " + name);
@@ -131,7 +131,7 @@ public class IndexingHandler implements RequestHandler<SQSEvent, SQSBatchRespons
 		return value;
 	}
 
-	private static String or(Function<String, String> env, String name, String fallback) {
+	static String or(Function<String, String> env, String name, String fallback) {
 		String value = env.apply(name);
 		return value == null || value.isBlank() ? fallback : value;
 	}

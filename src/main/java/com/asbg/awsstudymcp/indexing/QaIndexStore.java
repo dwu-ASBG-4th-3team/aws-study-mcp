@@ -1,9 +1,12 @@
 package com.asbg.awsstudymcp.indexing;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import com.asbg.awsstudymcp.common.Keys;
 import com.asbg.awsstudymcp.common.Timestamps;
@@ -11,6 +14,8 @@ import com.asbg.awsstudymcp.qa.enums.EmbeddingStatus;
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 
 /**
@@ -52,7 +57,9 @@ class QaIndexStore {
 		values.put(":status", s(EmbeddingStatus.COMPLETED.name()));
 		values.put(":model", s(model));
 		values.put(":now", s(Timestamps.format(now)));
-		return update(qa, "SET #status = :status, #model = :model, #indexedAt = :now, #indexedVersion = :v REMOVE #error",
+		// 성공하면 실패 기록과 재처리 횟수를 지운다.
+		return update(qa,
+				"SET #status = :status, #model = :model, #indexedAt = :now, #indexedVersion = :v REMOVE #error, #attempts",
 				SAME_VERSION, values);
 	}
 
@@ -60,6 +67,58 @@ class QaIndexStore {
 		Map<String, AttributeValue> values = notIndexedValues(qa, model, EmbeddingStatus.FAILED);
 		values.put(":error", s(errorCode));
 		return update(qa, "SET #status = :status, #error = :error", SAME_VERSION + NOT_INDEXED, values);
+	}
+
+	/**
+	 * 재처리 발행 전에 횟수를 1 올린다. 이미 max번 발행했거나 그 사이 바뀌었으면 false.
+	 * 재처리 Lambda가 겹쳐 돌아도 상한을 넘지 않도록 조건부로 올린다.
+	 */
+	boolean claimRetry(QaSnapshot qa, int max) {
+		return update(qa, "ADD #attempts :one",
+				SAME_VERSION + " AND (attribute_not_exists(#attempts) OR #attempts < :max)",
+				new HashMap<>(Map.of(":v", n(qa.version()), ":one", n(1), ":max", n(max))));
+	}
+
+	/**
+	 * 완료 표시는 있지만 벡터가 다른 버전인 QA를 다시 처리 대상으로 돌린다 (벡터 정합성 점검).
+	 * COMPLETED 그대로면 인덱싱 Lambda가 건너뛰므로 PENDING으로 바꾼 뒤 발행한다.
+	 */
+	boolean markPending(QaSnapshot qa) {
+		return update(qa, "SET #status = :status",
+				SAME_VERSION + " AND #status = :completed AND #indexedVersion = :iv",
+				new HashMap<>(Map.of(":v", n(qa.version()), ":status", s(EmbeddingStatus.PENDING.name()),
+						":completed", s(EmbeddingStatus.COMPLETED.name()), ":iv", n(qa.indexedVersion()))));
+	}
+
+	/** QA 항목만 전체 읽는다 (재처리 대상 찾기). 데이터가 커지면 sparse GSI로 바꾼다 (indexing.md 6-3). */
+	void scanQa(Consumer<QaSnapshot> consumer) {
+		client.scanPaginator(r -> r.tableName(tableName)
+			.filterExpression("begins_with(#sk, :qa)")
+			.expressionAttributeNames(Map.of("#sk", Keys.SK))
+			.expressionAttributeValues(Map.of(":qa", s(Keys.QA_PREFIX))))
+			.items()
+			.forEach(item -> consumer.accept(QaSnapshot.from(item)));
+	}
+
+	/** 여러 QA를 강한 일관성으로 읽는다. 없는 QA는 결과에 없다. 키는 (userId, qaId) */
+	Map<String, QaSnapshot> findAll(List<Map.Entry<String, String>> keys) {
+		Map<String, QaSnapshot> found = new HashMap<>();
+		for (int from = 0; from < keys.size(); from += 100) {
+			List<Map<String, AttributeValue>> batch = new ArrayList<>();
+			for (Map.Entry<String, String> key : keys.subList(from, Math.min(from + 100, keys.size()))) {
+				batch.add(key(key.getKey(), key.getValue()));
+			}
+			Map<String, KeysAndAttributes> request = Map.of(tableName,
+					KeysAndAttributes.builder().keys(batch).consistentRead(true).build());
+			while (!request.isEmpty()) {
+				Map<String, KeysAndAttributes> current = request;
+				BatchGetItemResponse response = client.batchGetItem(r -> r.requestItems(current));
+				response.responses().getOrDefault(tableName, List.of())
+					.forEach(item -> found.put(item.get("qaId").s(), QaSnapshot.from(item)));
+				request = response.unprocessedKeys();
+			}
+		}
+		return found;
 	}
 
 	private static Map<String, AttributeValue> notIndexedValues(QaSnapshot qa, String model, EmbeddingStatus next) {
@@ -76,7 +135,8 @@ class QaIndexStore {
 		// DynamoDB는 식에서 쓰지 않는 이름이 있으면 거부하므로 쓰인 이름만 넘긴다.
 		Map<String, String> names = new HashMap<>();
 		Map.of("#pk", Keys.PK, "#version", "version", "#status", "embeddingStatus", "#model", "embeddingModel",
-				"#indexedVersion", "indexedVersion", "#indexedAt", "indexedAt", "#error", "embeddingError")
+				"#indexedVersion", "indexedVersion", "#indexedAt", "indexedAt", "#error", "embeddingError",
+				"#attempts", "embeddingAttempts")
 			.forEach((placeholder, attribute) -> {
 				if ((updateExpression + condition).contains(placeholder)) {
 					names.put(placeholder, attribute);

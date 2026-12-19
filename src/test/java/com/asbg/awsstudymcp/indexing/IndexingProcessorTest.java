@@ -7,10 +7,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -46,7 +44,7 @@ class IndexingProcessorTest {
 
 	private final String user = Ulid.next();
 	private final FakeEmbedding embedding = new FakeEmbedding();
-	private final FakeVectors vectors = new FakeVectors();
+	private final FakeVectorStore vectors = new FakeVectorStore();
 	private QaIndexStore store;
 	private IndexingProcessor processor;
 
@@ -404,40 +402,6 @@ class IndexingProcessorTest {
 		@Override
 		public int dimension() {
 			return 2;
-		}
-
-	}
-
-	private static final class FakeVectors implements VectorStore {
-
-		final Map<String, List<Float>> stored = new HashMap<>();
-		final Map<String, QaSnapshot> metadata = new HashMap<>();
-		int puts;
-		Runnable onPut;
-		RuntimeException failure;
-
-		@Override
-		public Optional<List<Float>> find(String qaId) {
-			return Optional.ofNullable(stored.get(qaId));
-		}
-
-		@Override
-		public void put(String qaId, List<Float> vector, QaSnapshot qa) {
-			if (failure != null) {
-				throw failure;
-			}
-			puts++;
-			stored.put(qaId, vector);
-			metadata.put(qaId, qa);
-			if (onPut != null) {
-				onPut.run();
-			}
-		}
-
-		@Override
-		public void delete(String qaId) {
-			stored.remove(qaId);
-			metadata.remove(qaId);
 		}
 
 	}
