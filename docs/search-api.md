@@ -117,6 +117,7 @@ MCP와 REST가 같은 값을 받고, 검증은 `SearchQuery.of(..)` 한 곳에�
 | `latestFeedback` | string | O | `Rating` enum 이름. 없으면 키 생략 |
 | `verification` | string | O | `Verification` enum 이름 |
 | `createdAt` | number | O | epoch 초 |
+| `qaVersion` | number | O (필터로 쓰지 않음) | 벡터를 만든 QA `version`. 정합성 점검용([indexing.md 7-3](indexing.md#7-3-벡터-정합성-점검-하루-1회)). 인덱스 생성 후에는 non-filterable 키를 추가할 수 없어 일반 키로 저장 |
 | `questionPreview` | string | X | 질문 앞 200자 (디버깅용, 응답에는 DynamoDB 값 사용) |
 
 인수인계 초안의 `feedbackStatus`, `verificationStatus`는 DynamoDB 필드 이름에 맞춰 `latestFeedback`, `verification`으로 바꿨습니다.
