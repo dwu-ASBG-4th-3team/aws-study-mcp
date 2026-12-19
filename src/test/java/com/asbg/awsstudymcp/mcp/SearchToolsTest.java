@@ -3,14 +3,17 @@ package com.asbg.awsstudymcp.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -59,6 +62,24 @@ class SearchToolsTest {
 		assertThat(result.content()).singleElement()
 			.isInstanceOfSatisfying(TextContent.class, content -> assertThat(jsonMapper.readValue(content.text(),
 					Map.class)).isEqualTo(result.structuredContent()));
+	}
+
+	@Test
+	void searchesOnlyWithTheCurrentlyAuthenticatedUser() {
+		var loggedIn = new AtomicReference<>("user-a");
+		var perUserTools = new SearchTools(searchService, loggedIn::get, jsonMapper);
+		when(searchService.search(eq("user-a"), any())).thenReturn(new SearchResult(List.of(hitOf("qa-a"))));
+		when(searchService.search(eq("user-b"), any())).thenReturn(new SearchResult(List.of(hitOf("qa-b"))));
+
+		CallToolResult asA = perUserTools.searchPastQa("q", null, null, null);
+		loggedIn.set("user-b");
+		CallToolResult asB = perUserTools.searchPastQa("q", null, null, null);
+
+		verify(searchService).search(eq("user-a"), any());
+		verify(searchService).search(eq("user-b"), any());
+		verifyNoMoreInteractions(searchService);
+		assertThat(qaIdsOf(asA)).containsExactly("qa-a");
+		assertThat(qaIdsOf(asB)).containsExactly("qa-b");
 	}
 
 	@Test
@@ -130,6 +151,18 @@ class SearchToolsTest {
 		assertThat(result.isError()).isTrue();
 		assertThat(result.structuredContent())
 			.isEqualTo(Map.of("code", "COMMON_500", "message", "서버 오류가 발생했습니다."));
+	}
+
+	private static SearchHit hitOf(String qaId) {
+		return new SearchHit(qaId, "q", "a", Domain.TECH, List.of(), null, Verification.UNVERIFIED,
+				Instant.parse("2026-11-27T07:12:30Z"));
+	}
+
+	private static List<String> qaIdsOf(CallToolResult result) {
+		var structured = (Map<?, ?>) result.structuredContent();
+		return ((List<?>) structured.get("results")).stream()
+			.map(hit -> (String) ((Map<?, ?>) hit).get("qaId"))
+			.toList();
 	}
 
 }
