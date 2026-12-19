@@ -66,17 +66,18 @@ MCP와 REST가 같은 값을 받고, 검증은 `SearchQuery.of(..)` 한 곳에�
 - 요청 본문: 2번 필드를 JSON으로
 - 응답: `200` + 3번 JSON
 - GET 쿼리 문자열 대신 POST 본문을 씁니다. 질문 원문이 CloudFront·ALB 접근 로그와 브라우저 기록에 남지 않게 하려는 것입니다.
-- ⚠️ 오류 응답 본문 형식은 REST 공통 규칙이 아직 없습니다. `{ "code": "...", "message": "..." }`를 제안합니다 (①과 확정).
+- 응답은 다른 REST API와 같은 `BaseResponse` 형식입니다. 성공: `{"isSuccess": true, "code": "COMMON_200", "message": "...", "result": {"results": [...]}}`, 실패: `isSuccess=false`, `result=null`.
+- 구현: `SearchController` (`search/dto/SearchReq`). `domain`·`feedback`은 문자열로 받아 enum 이름과 정확히 같을 때만 허용합니다(소문자·숫자 거부).
 
 ## 6. 오류
 
 | 상황 | 코드 | HTTP | 비고 |
 | --- | --- | --- | --- |
-| 입력 규칙 위반 | `VALIDATION_FAILED` | 400 | 메시지에 어떤 필드인지 표시 |
-| 토큰 없음·만료 | `UNAUTHORIZED` | 401 | |
-| Gemini 호출 한도(429) | `RATE_LIMITED` | 429 | 잠시 뒤 재시도 |
+| 입력 규칙 위반 | `VALIDATION_FAILED` (REST `COMMON_400`) | 400 | 메시지에 어떤 필드인지 표시 |
+| 토큰 없음·만료 | `UNAUTHORIZED` (REST `COMMON_401`) | 401 | |
+| Gemini 호출 한도(429) | `RATE_LIMITED` (REST `COMMON_429`) | 429 | 잠시 뒤 재시도 |
 | Gemini 5xx·시간 초과·네트워크, S3 Vectors 일시 오류 | `SEARCH_UNAVAILABLE` | 503 | 잠시 뒤 재시도 |
-| 설정 오류(키 없음·잘못된 키·차원 불일치) | `INTERNAL_ERROR` | 500 | 원인은 로그에만 남김 |
+| 설정 오류(키 없음·잘못된 키·차원 불일치) | `INTERNAL_ERROR` (REST `COMMON_500`) | 500 | 원인은 로그에만 남김 |
 
 `EmbeddingException.isRetryable()`이 true면 429 또는 503, false면 500입니다. AWS·Gemini 오류 원문은 응답에 넣지 않습니다.
 
