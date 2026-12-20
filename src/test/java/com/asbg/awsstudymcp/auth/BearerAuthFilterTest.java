@@ -63,6 +63,22 @@ class BearerAuthFilterTest {
 	}
 
 	@Test
+	void encodedApiPathKeepsWebTokenAuthentication() throws Exception {
+		Jwt jwt = Jwt.withTokenValue("web")
+			.header("alg", "RS256")
+			.claim("sub", "user-123")
+			.claim("token_use", "access")
+			.claim("client_id", "app-client")
+			.expiresAt(Instant.now().plusSeconds(600))
+			.build();
+		when(decoder.decode("web")).thenReturn(jwt);
+
+		// 등록된 핸들러는 없지만 404는 인증 필터가 토큰을 허용했다는 뜻이다.
+		mvc.perform(get("/api/sessions/abc%20def").header(HttpHeaders.AUTHORIZATION, "Bearer web"))
+			.andExpect(status().isNotFound());
+	}
+
+	@Test
 	void invalidTokenReturnsApi401WithoutCallingService() throws Exception {
 		when(decoder.decode("bad")).thenThrow(new BadJwtException("invalid signature"));
 
