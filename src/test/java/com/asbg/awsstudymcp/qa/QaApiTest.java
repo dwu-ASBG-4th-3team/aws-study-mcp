@@ -224,6 +224,23 @@ class QaApiTest {
 		}
 	}
 
+	// 검색은 데이터를 바꾸지 않으므로 클라이언트가 쓰기 도구로 분류하지 않게 알린다.
+	@Test
+	void searchPastQaIsAnnouncedAsReadOnly() throws Exception {
+		JsonNode tools = call(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+			.accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+			.content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), 200).get("result").get("tools");
+
+		JsonNode search = null;
+		for (JsonNode tool : tools) {
+			if (tool.get("name").asString().equals("search_past_qa")) {
+				search = tool;
+			}
+		}
+		assertThat(search).isNotNull();
+		assertThat(search.get("annotations").get("readOnlyHint").asBoolean()).isTrue();
+	}
+
 	@Test
 	void apiDocsDescribeQaApi() throws Exception {
 		JsonNode docs = call(get("/api/v3/api-docs"), 200);

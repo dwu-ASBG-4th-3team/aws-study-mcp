@@ -44,7 +44,7 @@ public class SearchTools {
 		this.jsonMapper = jsonMapper;
 	}
 
-	@McpTool(name = TOOL, description = """
+	@McpTool(name = TOOL, annotations = @McpTool.McpAnnotations(readOnlyHint = true), description = """
 			사용자가 예전에 저장한 AWS 학습 Q&A 중 지금 질문과 의미가 비슷한 기록을 찾는다.
 			같은 개념을 다시 물을 때, 예전에 헷갈려 한 내용을 떠올릴 때 호출한다.
 			결과는 비슷한 순서로 정렬되며 answerPreview는 답변 앞부분만 담는다.""")
