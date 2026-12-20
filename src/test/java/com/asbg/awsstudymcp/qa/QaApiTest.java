@@ -203,7 +203,8 @@ class QaApiTest {
 			.accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
 			.content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), 200);
 
-		assertThat(body.get("result").get("tools").toString()).contains("save_qa", "rate_answer", "delete_qa");
+		assertThat(body.get("result").get("tools").toString()).contains("save_qa", "rate_answer", "delete_qa",
+				"search_past_qa");
 	}
 
 	// idempotencyKey는 선택이고, userId는 어느 도구도 입력으로 받지 않는다.
@@ -221,6 +222,23 @@ class QaApiTest {
 				assertThat(schema.get("required").toString()).isEqualTo("[\"question\",\"answer\"]");
 			}
 		}
+	}
+
+	// 검색은 데이터를 바꾸지 않으므로 클라이언트가 쓰기 도구로 분류하지 않게 알린다.
+	@Test
+	void searchPastQaIsAnnouncedAsReadOnly() throws Exception {
+		JsonNode tools = call(post("/mcp").contentType(MediaType.APPLICATION_JSON)
+			.accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+			.content("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}"), 200).get("result").get("tools");
+
+		JsonNode search = null;
+		for (JsonNode tool : tools) {
+			if (tool.get("name").asString().equals("search_past_qa")) {
+				search = tool;
+			}
+		}
+		assertThat(search).isNotNull();
+		assertThat(search.get("annotations").get("readOnlyHint").asBoolean()).isTrue();
 	}
 
 	@Test
