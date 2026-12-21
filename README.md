@@ -129,7 +129,7 @@ RAG의 과거 메시지와 참고 QA는 항목마다 질문 500자, 답변 1,500
 
 ### 로컬 회귀 검증
 
-기본 테스트는 Gemini 모의 응답과 DynamoDB Local을 사용한다. 검색·RAG 테스트 19건에서 빈 결과 처리, 부적합한 참고 QA 제외, 과거 기록의 지시 격리와 응답 출처 검증을 확인했다. 웹·저장 연동 테스트 18건에서 MCP 자동 저장과 웹 MESSAGE 저장의 차이, REST-015 일괄 저장과 저장 위치 갱신을 확인했다.
+기본 테스트는 Gemini 모의 응답과 DynamoDB Local을 사용한다. 로컬 검증 당시 검색·RAG 테스트 19건에서 빈 결과 처리, 부적합한 참고 QA 제외, 과거 기록의 지시 격리와 응답 출처 검증을 확인했다. 웹·저장 연동 테스트 18건에서 MCP 자동 저장과 웹 MESSAGE 저장의 차이, REST-015 일괄 저장과 저장 위치 갱신을 확인했다.
 
 | 범위 | 확인한 동작 |
 | --- | --- |
@@ -181,10 +181,10 @@ CloudWatch에서 아래 필드를 기준으로 답변 생성과 저장용 요약
 | 확인 항목 | 필드 |
 | --- | --- |
 | 검색·답변 생성·요약 시간 | `stage`가 `semantic_search`, `answer_generation`, `dialogue_summary`인 이벤트의 `durationMs` |
-| 단계 실패 원인 | `success=false`인 단계 이벤트의 `errorCode` |
+| 단계 실패 원인 | `success=false`인 단계 이벤트를 확인한다. `ApiException` 또는 `GenerationException`이면 `errorCode`가 기록된다. |
 | 생성 전 토큰 검사 | `operation=countTokens`의 `countedInputTokens` |
 | 생성 토큰 사용량 | `operation=generateContent`의 `inputTokens`, `outputTokens`, `thinkingTokens`, `totalTokens` |
-| Gemini HTTP 결과와 재시도 | 호출 이벤트의 `httpStatus`, `attempt`, `durationMs` |
+| Gemini HTTP 결과와 재시도 | 호출 이벤트의 `attempt`와 `durationMs`를 확인한다. HTTP 응답이 있으면 `httpStatus`가 기록된다. |
 
 로컬 모의 응답 테스트에서 오류 코드, 토큰 수, 지연 시간 로그를 확인했다. 배포 환경에서 로그 수집 여부와 실제 호출 지표를 확인한다.
 
@@ -198,7 +198,7 @@ CloudWatch에서 아래 필드를 기준으로 답변 생성과 저장용 요약
 | 답변 생성 | 3 | 0ms |
 | 대화 요약 | 1 | 1ms |
 
-토큰 로그는 모의 응답에 설정한 사전 검사 12개, 생성 입력 12개, 출력 5개, 추론 3개, 전체 20개가 각 필드에 남는 것을 확인했다. 이 결과는 로컬 테스트의 로그 수집 확인용이다. AWS 벡터 검색과 Gemini는 모의 응답을 사용했으므로 실제 서비스 응답시간·토큰 사용량·비용은 개발 환경 실호출에서 측정한다.
+토큰 로그는 모의 응답에 설정한 사전 검사 12개, 생성 입력 12개, 출력 5개, 추론 3개, 전체 20개가 각 필드에 남는 것을 확인했다. 시간은 밀리초 아래를 버려 기록하므로, 1ms 미만은 0ms로 표시된다. 이 결과는 한 차례 로컬 테스트에서 수집한 로그 표본이다. AWS 벡터 검색과 Gemini는 모의 응답을 사용했으므로 실제 서비스 응답시간·토큰 사용량·비용은 개발 환경 실호출에서 측정한다.
 
 ### 저장 연동 검증
 
