@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from botocore.exceptions import ClientError
 from botocore.session import Session
@@ -1143,6 +1143,201 @@ class PipelineTest(unittest.TestCase):
         self.scheduler.get_schedule.side_effect = existing
         with self.assertRaisesRegex(Failure, "012/schedule_mismatch"):
             self.call()
+
+    def daily_monitor(self, clock="04:00:00"):
+        self.time = parse("2026-12-19T19:00:00Z") + timedelta(
+            hours=int(clock[:2]) - 4, minutes=int(clock[3:5]), seconds=int(clock[6:])
+        )
+
+    def anomalies(self):
+        return [
+            x
+            for x in map(json.loads, self.logs.getvalue().splitlines())
+            if x["action"] == "operations_anomaly"
+        ]
+
+    def completed_monitor(self):
+        self.processing()
+        self.call("RESULT", 60)
+        self.daily_monitor()
+        daily_key = state_key("analytics-20261220")
+        state = dict(self.s3.obj(), batchId="analytics-20261220")
+        self.s3.files[daily_key] = (encode(state), "daily")
+        return daily_key
+
+    def test_monitor_kst_missing_boundary(self):
+        self.sweep(600)  # before the first scheduled day
+        for clock in ("00:00:00", "03:09:59"):
+            self.daily_monitor(clock)
+            self.sweep()
+        self.assertFalse(self.anomalies())
+        self.daily_monitor("03:10:00")
+        self.assertEqual(self.sweep(), 0)
+        self.assertEqual(self.anomalies()[0]["reason"], "batch_missing")
+        self.assertFalse(self.s3.writes)
+        self.scheduler.create_schedule.assert_not_called()
+
+    def test_monitor_read_errors_keep_original_failure(self):
+        self.daily_monitor()
+        get = self.s3.get_object
+        for status, code in [(403, "AccessDenied"), (503, "SlowDown")]:
+
+            def blocked(status=status, code=code, **kwargs):
+                if kwargs["Key"] == state_key("analytics-20261220"):
+                    raise error(status, code)
+                return get(**kwargs)
+
+            with patch.object(self.s3, "get_object", side_effect=blocked):
+                with self.assertRaises(Failure):
+                    self.sweep()
+                self.assertEqual(self.anomalies()[-1]["reason"], "state_unavailable")
+        self.assertNotIn("batch_missing", self.logs.getvalue())
+
+    def test_monitor_delay_only_warns(self):
+        key = self.completed_monitor()
+        state = dict(
+            self.s3.obj(key),
+            status="PROCESSING",
+            lease={"until": "2026-12-19T19:31:00Z"},
+        )
+        self.s3.files[key] = (encode(state), "active")
+        before = self.s3.files.copy()
+        self.daily_monitor("04:29:59")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.sweep(1)
+        self.assertEqual(self.anomalies()[-1]["reason"], "batch_delayed")
+        self.assertEqual(self.s3.files, before)
+
+    def test_monitor_normal_publish_read_only(self):
+        self.completed_monitor()
+        before = self.s3.files.copy()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertIn("operations_checked", self.logs.getvalue())
+        pages = len(self.s3.pages)
+        self.assertGreater(pages, 0)
+        self.sweep(120)
+        self.assertEqual(len(self.s3.pages), pages)
+        self.assertFalse(self.anomalies())
+        self.assertEqual(self.s3.files, before)
+
+    def test_monitor_zero_and_newer(self):
+        self.rows = []
+        self.s3.files[self.key] = (
+            encode(
+                dict(EXPECTED[EMPTY], userId=UID, snapshotAt="2025-01-01T00:00:00Z")
+            ),
+            "prior",
+        )
+        self.completed_monitor()
+        self.assertEqual(self.s3.obj(self.key)["totalQuestions"], 0)
+        self.sweep()
+        newer = dict(
+            self.s3.obj(self.key), snapshotAt=iso(self.time), analyzedAt=iso(self.time)
+        )
+        self.s3.files[self.key] = (encode(newer), "newer")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.assertEqual(self.s3.obj(self.key), newer)
+
+    def test_monitor_missing_stale_invalid_denied(self):
+        self.completed_monitor()
+        obj = self.s3.obj(self.key)
+        del self.s3.files[self.key]
+        self.sweep()
+        self.assertEqual(self.anomalies()[-1]["missing"], 1)
+        for field, changed in [
+            (
+                "stale",
+                dict(EXPECTED[EMPTY], userId=UID, snapshotAt="2025-01-01T00:00:00Z"),
+            ),
+            ("invalid", dict(obj, userId="wrong")),
+        ]:
+            self.s3.files[self.key] = (encode(changed), "changed")
+            self.sweep()
+            self.assertEqual(self.anomalies()[-1][field], 1)
+        self.s3.denied.add(self.key)
+        self.sweep()
+        self.assertEqual(self.anomalies()[-1]["unavailable"], 1)
+        self.assertNotIn(UID, json.dumps(self.anomalies()))
+
+    def test_monitor_partial_failure_excludes_failed(self):
+        self.s3.drop = lambda d: d.get("userId") == UID
+        key = self.completed_monitor()
+        self.assertEqual(self.s3.obj(key)["status"], "PARTIAL_FAILED")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.assertIn("operations_checked", self.logs.getvalue())
+
+    def test_monitor_no_targets(self):
+        self.rows = []
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertFalse(self.s3.pages)
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_failed_terminal(self):
+        key = self.completed_monitor()
+        self.s3.files[key] = (encode(dict(self.s3.obj(key), status="FAILED")), "failed")
+        self.daily_monitor("05:00:00")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_incomplete_list_not_missing(self):
+        self.completed_monitor()
+        with patch("pipeline.monitor.MAX_PAGES", 1):
+            self.sweep()
+        self.assertEqual(self.anomalies()[-1]["reason"], "audit_incomplete")
+        with patch.object(
+            self.s3, "list_objects_v2", side_effect=error(403, "AccessDenied")
+        ):
+            self.sweep()
+        self.assertEqual(self.anomalies()[-1]["reason"], "audit_unavailable")
+
+    def test_monitor_validate(self):
+        self.rt.publish = False
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertFalse(self.s3.pages)
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_inconsistent_roster(self):
+        key = self.completed_monitor()
+        self.s3.files[key] = (encode(dict(self.s3.obj(key), users={})), "broken")
+        self.sweep()
+        self.assertEqual(self.anomalies()[0]["reason"], "publication_mismatch")
+
+    def test_monitor_failure_does_not_block_repair(self):
+        self.call()
+        with patch("pipeline.monitor.observe", side_effect=RuntimeError("sensitive")):
+            self.assertEqual(self.sweep(241), 1)
+        self.assertEqual(self.anomalies()[0]["reason"], "monitor_error")
+        self.assertNotIn("sensitive", self.logs.getvalue())
+
+    def test_monitor_budget(self):
+        self.completed_monitor()
+        self.context.get_remaining_time_in_millis.return_value = 30000
+        self.assertEqual(self.sweep(), 0)
+        self.assertEqual(self.anomalies()[-1]["reason"], "audit_incomplete")
+
+    def test_monitor_rotation(self):
+        self.completed_monitor()
+        with (
+            patch("pipeline.monitor.MAX_USERS", 1),
+            patch.object(self.s3, "get_object", wraps=self.s3.get_object) as get,
+        ):
+            self.sweep()
+            self.sweep(3600)
+            keys = [
+                call.kwargs["Key"]
+                for call in get.call_args_list
+                if call.kwargs["Key"].startswith("results/")
+            ]
+            self.assertEqual(len(set(keys)), 2)
+            self.assertFalse(self.anomalies())
 
     def test_missing_check_grace_and_repair(self):
         self.call()

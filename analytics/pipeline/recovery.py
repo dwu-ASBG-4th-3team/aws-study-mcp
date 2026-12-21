@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import export, query
+from . import export, monitor, query
 from .core import AWS_ERRORS, TERMINAL, Failure, emit, identify, parse
 from .schedule import RETRY_POLICY, event_for, reserve
 from .store import LOCK, Conflict, State, read
@@ -189,6 +189,9 @@ def scan(rt, context, previous_of=None):
             "recovery_failed", {}, errorCode="ANALYTICS_011", recoveryReason="lock_read"
         )
         errors.append(Failure(11, "lock_read", True))
+    today_state = None
+    today_read = False
+    daily = today.strftime("analytics-%Y%m%d")
     for batch in dict.fromkeys(batches):
         if context.get_remaining_time_in_millis() < 20000:
             emit(
@@ -202,6 +205,8 @@ def scan(rt, context, previous_of=None):
         reason = None
         try:
             d = state.load()
+            if batch == daily:
+                today_state, today_read = d, True
             if not d:
                 if batch == owner:
                     raise Failure(11, "lock_owner_missing")
@@ -264,6 +269,14 @@ def scan(rt, context, previous_of=None):
                         errorCode="ANALYTICS_011",
                         recoveryReason="repair_write",
                     )
+    if not previous_of:
+        try:
+            monitor.observe(rt, context, daily, today_read, today_state, not errors)
+        except Exception:  # noqa: BLE001 - observation cannot change recovery outcomes
+            try:
+                emit("operations_anomaly", {"batchId": daily}, reason="monitor_error")
+            except OSError:
+                pass  # A broken log stream must not mask the original recovery error.
     if errors:
         raise errors[0]
     return {"repaired": repaired}
