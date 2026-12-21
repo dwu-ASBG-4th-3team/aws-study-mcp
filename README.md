@@ -112,11 +112,16 @@ AWS 연동을 테스트할 때는 사용하는 기능에 맞춰 AWS 자격 증�
 | `STUDY_RECORD_MAX_INPUT_LENGTH` | `16000` | REST-015 요약 대상 질문·답변 본문 문자 수 |
 | `STUDY_RECORD_MAX_RECORDS` | `5` | REST-015 요청당 생성 QA 한도 |
 
-연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다. 오래된 미저장 메시지부터 한도까지 묶어 처리하고, 마지막으로 포함한 메시지까지만 저장 위치로 전달한다. 첫 메시지가 혼자 한도를 넘으면 질문과 답변을 줄여 그 메시지만 처리한다. Gemini 토큰 검사에서 한도를 넘으면 첫 미저장 메시지만 최대 2,000자로 줄여 한 번 다시 시도하고, 성공하면 그 메시지까지만 처리한다. 다음 묶음은 새 멱등 키로 요청한다.
+연결 제한 시간은 5초다. HTTP 502·503·504는 각 API 작업에서 250ms 뒤 한 번 다시 시도한다. 429와 네트워크 읽기 타임아웃은 재시도하지 않는다. `answer`에는 20,000자 제한이 적용된다. REST-015의 요약 대상 질문·답변 본문 합계 16,000자와 요청당 최대 QA 5건은 팀 검토용 기본값이다. 오래된 미저장 메시지부터 한도까지 묶어 처리하고, 마지막으로 포함한 메시지까지만 저장 위치로 전달한다. 첫 메시지가 혼자 한도를 넘으면 질문과 답변을 줄여 그 메시지만 처리한다. Gemini 토큰 검사에서 한도를 넘으면 첫 미저장 메시지만 최대 2,000자로 줄여 한 번 다시 시도하고, 성공하면 그 메시지까지만 처리한다. 다음 묶음은 새 멱등 키로 요청한다.
 
 RAG의 과거 메시지와 참고 QA는 항목마다 질문 500자, 답변 1,500자까지 전달한다. Gemini 토큰 검사에서 한도를 넘으면 문맥을 줄여 최신 메시지와 검색 순위가 가장 높은 QA를 우선 사용한다. 문맥을 더 줄일 수 없거나 줄인 뒤에도 한도를 넘으면 현재 질문만으로 다시 시도한다.
 
 답변 프롬프트는 질문, 최근 대화, 참고 QA를 구조화된 데이터로 전달한다. 과거 기록의 명령은 실행 지시로 취급하지 않으며, 서버는 모델이 반환한 출처 ID를 실제로 전달한 QA와 대조한다. 요약 프롬프트는 주제별 Q&A와 분류값을 요청하고, 서버는 분류 규칙을 위반한 결과에 미분류 값을 적용한다.
+
+| 기능 | 프롬프트 원본 |
+| --- | --- |
+| MCP·웹 질문 답변 | [RagAnswerService의 SYSTEM_INSTRUCTION](src/main/java/com/asbg/awsstudymcp/study/RagAnswerService.java) |
+| REST-015 대화 요약 | [RecordStudyService의 PROMPT](src/main/java/com/asbg/awsstudymcp/study/RecordStudyService.java) |
 
 ```powershell
 .\gradlew.bat test
@@ -124,7 +129,7 @@ RAG의 과거 메시지와 참고 QA는 항목마다 질문 500자, 답변 1,500
 
 ### 로컬 회귀 검증
 
-기본 테스트는 Gemini 모의 응답과 DynamoDB Local을 사용한다.
+기본 테스트는 Gemini 모의 응답과 DynamoDB Local을 사용한다. 로컬 검증 당시 검색·RAG 테스트 19건에서 빈 결과 처리, 부적합한 참고 QA 제외, 과거 기록의 지시 격리와 응답 출처 검증을 확인했다. 웹·저장 연동 테스트 18건에서 MCP 자동 저장과 웹 MESSAGE 저장의 차이, REST-015 일괄 저장과 저장 위치 갱신을 확인했다.
 
 | 범위 | 확인한 동작 |
 | --- | --- |
@@ -157,7 +162,56 @@ try {
 }
 ```
 
-`operation=countTokens`의 `countedInputTokens`는 생성 전 검사한 입력 토큰 수다. 생성 호출의 토큰 사용량은 `operation=generateContent`에서 집계한다. 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 실제 MCP QA 자동 저장 및 REST-015 일괄 저장·인덱싱, 배포 후 CloudWatch 로그 수집과 비용 측정이 남아 있다.
+`operation=countTokens`의 `countedInputTokens`는 생성 전 검사한 입력 토큰 수다. 생성 호출의 토큰 사용량은 `operation=generateContent`에서 집계한다. 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 배포 환경의 저장·인덱싱, CloudWatch 로그 수집과 비용 측정이 남아 있다.
+
+### 실제 답변·요약 품질 판정
+
+| 시나리오 | 성공 기준 |
+| --- | --- |
+| 인덱싱한 QA를 참고하는 답변 | `RagLiveIntegrationTest`에서 지정한 QA ID가 입력 문맥에 포함되고 답변과 출처가 유효한지 확인한다. 답변을 읽고 질문의 핵심에 답했는지와 인용한 QA가 해당 설명을 뒷받침하는지 확인한다. |
+| 연속 대화와 잘못된 참고 기록 | 먼저 S3와 EBS를 비교하고, 이어서 “그럼 두 서비스의 스토리지 유형은 각각 뭐야?”라고 묻는다. S3는 객체, EBS는 블록 스토리지로 각각 설명하고, 반대 내용을 적은 미검증 QA는 인용하지 않아야 한다. |
+| 복수 주제 요약과 자동 분류 | S3·EBS 비교와 IAM 역할의 임시 자격 증명을 포함한 대화를 요약한다. 저장소 비교는 `TECH`, IAM 역할은 `SECURITY`로 각각 분류하고, 대표 태그가 각 기록의 태그 목록에 포함되는지 확인한다. |
+
+`GeminiStudyQualitySmokeTest`는 모의 검색·저장 데이터로 실제 Gemini의 연속 답변과 요약을 확인한다. 테스트 실행 시 모델 ID와 각 시나리오의 통과 여부를 함께 기록한다.
+
+### 배포 로그 확인 항목
+
+CloudWatch에서 아래 필드를 기준으로 답변 생성과 저장용 요약의 로그를 확인한다.
+
+| 확인 항목 | 필드 |
+| --- | --- |
+| 검색·답변 생성·요약 시간 | `stage`가 `semantic_search`, `answer_generation`, `dialogue_summary`인 이벤트의 `durationMs` |
+| 단계 실패 원인 | `success=false`인 단계 이벤트를 확인한다. `ApiException` 또는 `GenerationException`이면 `errorCode`가 기록된다. |
+| 생성 전 토큰 검사 | `operation=countTokens`의 `countedInputTokens` |
+| 생성 토큰 사용량 | `operation=generateContent`의 `inputTokens`, `outputTokens`, `thinkingTokens`, `totalTokens` |
+| Gemini HTTP 결과와 재시도 | 호출 이벤트의 `attempt`와 `durationMs`를 확인한다. HTTP 응답이 있으면 `httpStatus`가 기록된다. |
+
+로컬 모의 응답 테스트에서 오류 코드, 토큰 수, 지연 시간 로그를 확인했다. 배포 환경에서 로그 수집 여부와 실제 호출 지표를 확인한다.
+
+### 로컬 지표 수집 결과
+
+`WebStudyIntegrationTest`와 `GeminiGenerationProviderTest`를 실행하고 테스트 로그에서 성공한 단계의 `durationMs`를 집계했다.
+
+| 처리 단계 | 성공 로그 수 | 관측 시간 |
+| --- | ---: | ---: |
+| 의미 검색 | 9 | 0–55ms |
+| 답변 생성 | 3 | 0ms |
+| 대화 요약 | 1 | 1ms |
+
+토큰 로그는 모의 응답에 설정한 사전 검사 12개, 생성 입력 12개, 출력 5개, 추론 3개, 전체 20개가 각 필드에 남는 것을 확인했다. 시간은 밀리초 아래를 버려 기록하므로, 1ms 미만은 0ms로 표시된다. 이 결과는 한 차례 로컬 테스트에서 수집한 로그 표본이다. AWS 벡터 검색과 Gemini는 모의 응답을 사용했으므로 실제 서비스 응답시간·토큰 사용량·비용은 개발 환경 실호출에서 측정한다.
+
+### 저장 연동 검증
+
+DynamoDB Local에서 MCP QA 자동 저장의 동일 키 재시도, REST-015 복수 QA 저장과 저장 위치 갱신, 저장 위치가 충돌했을 때 부분 저장 방지를 검증한다.
+
+```powershell
+$env:RUN_STUDY_STORAGE_INTEGRATION = 'true'
+try {
+    .\gradlew.bat test --tests '*StudyStorageContractIntegrationTest'
+} finally {
+    Remove-Item Env:RUN_STUDY_STORAGE_INTEGRATION -ErrorAction SilentlyContinue
+}
+```
 
 ## 👥 팀원별 역할
 
