@@ -1,6 +1,7 @@
 package com.asbg.awsstudymcp.auth;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -30,6 +31,7 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 			"/api/v3/api-docs/swagger-config");
 	// Swagger UI의 정적 파일. 파일 이름 한 단계만 허용해 "..", ";", "%"가 든 경로는 인증을 거친다.
 	private static final Pattern SWAGGER_UI_FILE = Pattern.compile("/api/swagger-ui/[\\w-]+(\\.[\\w-]+)*");
+	private static final Pattern ENCODED_OCTET = Pattern.compile("%[0-9a-fA-F]{2}");
 
 	private final CognitoAccessTokenVerifier verifier;
 	private final McpOAuthMetadata metadata;
@@ -51,13 +53,18 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
+		String path = request.getRequestURI().substring(request.getContextPath().length());
+		// /api/../mcp 같은 변형도 API 토큰으로 통과하지 않도록 모호한 경로는 MCP audience를 검사한다.
+		boolean apiRequest = isApiRequest(path);
 		try {
-			String sub = verifier.extractSub(request.getHeader(HttpHeaders.AUTHORIZATION));
+			String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+			String sub = apiRequest ? verifier.extractSub(header)
+					: verifier.extractSubForResource(header, metadata.resource());
 			request.setAttribute(CognitoCurrentUserProvider.USER_ID_ATTRIBUTE, sub);
 		}
 		catch (ApiException e) {
 			response.setStatus(e.code().httpStatus());
-			if (isMcpRequest(request)) {
+			if (!apiRequest) {
 				if (e.code() == CommonErrorCode.UNAUTHORIZED) {
 					response.setHeader(HttpHeaders.WWW_AUTHENTICATE,
 							"Bearer resource_metadata=\"" + metadata.metadataUrl() + "\"");
@@ -75,9 +82,30 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 		chain.doFilter(request, response);
 	}
 
-	private static boolean isMcpRequest(HttpServletRequest request) {
-		String path = request.getRequestURI().substring(request.getContextPath().length());
-		return path.equals("/mcp") || path.startsWith("/mcp/") || path.equals("/sse") || path.startsWith("/sse/");
+	private static boolean isApiRequest(String path) {
+		try {
+			String decoded = path;
+			for (int i = 0; i < 4 && ENCODED_OCTET.matcher(decoded).find(); i++) {
+				decoded = URLDecoder.decode(decoded, StandardCharsets.UTF_8);
+			}
+			if (ENCODED_OCTET.matcher(decoded).find()) {
+				return false;
+			}
+			decoded = decoded.replace('\\', '/');
+			if (!decoded.equals("/api") && !decoded.startsWith("/api/")) {
+				return false;
+			}
+			for (String segment : decoded.split("/")) {
+				String name = segment.split(";", 2)[0];
+				if (name.equals(".") || name.equals("..")) {
+					return false;
+				}
+			}
+			return true;
+		}
+		catch (IllegalArgumentException e) {
+			return false;
+		}
 	}
 
 }

@@ -25,6 +25,18 @@ public class CognitoAccessTokenVerifier {
 
 	/** 요청의 Authorization 헤더 값 전체를 받는다. 토큰 오류는 401, JWKS 장애는 503을 던진다. */
 	public String extractSub(String authorizationHeader) {
+		return extractSub(authorizationHeader, null);
+	}
+
+	/** MCP 요청은 메타데이터에 공개한 리소스 URL이 토큰의 audience에 있어야 한다. */
+	public String extractSubForResource(String authorizationHeader, String requiredAudience) {
+		if (requiredAudience == null || requiredAudience.isBlank()) {
+			throw new IllegalArgumentException("requiredAudience must not be blank");
+		}
+		return extractSub(authorizationHeader, requiredAudience);
+	}
+
+	private String extractSub(String authorizationHeader, String requiredAudience) {
 		if (authorizationHeader == null || !authorizationHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
 			throw unauthorized();
 		}
@@ -35,7 +47,9 @@ public class CognitoAccessTokenVerifier {
 		try {
 			Jwt jwt = decoder.decode(token);
 			if (jwt.getExpiresAt() == null || !"access".equals(jwt.getClaimAsString("token_use"))
-					|| !clientId.equals(jwt.getClaimAsString("client_id"))) {
+					|| !clientId.equals(jwt.getClaimAsString("client_id"))
+					|| (requiredAudience != null && (jwt.getAudience() == null
+							|| !jwt.getAudience().contains(requiredAudience)))) {
 				throw unauthorized();
 			}
 			String sub = jwt.getSubject();

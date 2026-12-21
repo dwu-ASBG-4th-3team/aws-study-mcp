@@ -83,12 +83,48 @@ class McpOAuthHttpTest {
 			.claim("sub", "user-123")
 			.claim("token_use", "access")
 			.claim("client_id", "app-client")
+			.claim("aud", PUBLIC_URL)
 			.expiresAt(Instant.now().plusSeconds(600))
 			.build();
 		when(decoder.decode("good")).thenReturn(jwt);
 		mvc.perform(post("/mcp").header(HttpHeaders.AUTHORIZATION, "Bearer good"))
 			.andExpect(status().isOk())
 			.andExpect(content().string("user-123"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "/mcp", "/mcp;x=1", "/%6dcp", "/mcp/message", "/sse", "/api/../mcp",
+			"/api/%2e%2e/mcp" })
+	void tokenWithoutAudienceCannotAccessMcpOrPathVariants(String path) throws Exception {
+		Jwt jwt = Jwt.withTokenValue("unbound")
+			.header("alg", "RS256")
+			.claim("sub", "user-123")
+			.claim("token_use", "access")
+			.claim("client_id", "app-client")
+			.expiresAt(Instant.now().plusSeconds(600))
+			.build();
+		when(decoder.decode("unbound")).thenReturn(jwt);
+
+		mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer unbound"))
+			.andExpect(status().isUnauthorized())
+			.andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE,
+					"Bearer resource_metadata=\"" + METADATA_URL + "\""));
+	}
+
+	@Test
+	void tokenForAnotherResourceCannotAccessMcp() throws Exception {
+		Jwt jwt = Jwt.withTokenValue("other-resource")
+			.header("alg", "RS256")
+			.claim("sub", "user-123")
+			.claim("token_use", "access")
+			.claim("client_id", "app-client")
+			.claim("aud", "https://other.example.com/mcp")
+			.expiresAt(Instant.now().plusSeconds(600))
+			.build();
+		when(decoder.decode("other-resource")).thenReturn(jwt);
+
+		mvc.perform(post("/mcp").header(HttpHeaders.AUTHORIZATION, "Bearer other-resource"))
+			.andExpect(status().isUnauthorized());
 	}
 
 	@ParameterizedTest
