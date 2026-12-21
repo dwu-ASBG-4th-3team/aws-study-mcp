@@ -271,7 +271,10 @@ def scan(rt, context, previous_of=None):
                     )
     if not previous_of:
         try:
-            monitor.observe(rt, context, daily, today_read, today_state, not errors)
+            # Never wait for a result-object read after committing a repair.
+            monitor.observe(
+                rt, context, daily, today_read, today_state, not errors and not repaired
+            )
         except Exception:  # noqa: BLE001 - observation cannot change recovery outcomes
             try:
                 emit("operations_anomaly", {"batchId": daily}, reason="monitor_error")

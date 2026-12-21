@@ -55,7 +55,10 @@ def observe(rt, context, batch, loaded, state, can_audit):
     ):
         return anomaly(batch, "publication_mismatch")
     # Failed users retain prior documents and already have a dedicated alarm.
-    if success and can_audit and local.minute < 2:
+    if success and local.minute < 2:
+        if not can_audit:
+            emit("audit_deferred", {"batchId": batch}, reason="recovery_priority")
+            return
         try:
             audit(
                 rt.aws("s3"),
@@ -75,8 +78,9 @@ def audit(s3, context, batch, success, snapshot, slot):
     start = (slot * MAX_USERS) % len(ordered)
     wanted = set((ordered[start:] + ordered[:start])[:MAX_USERS])
     owners = {}
+    unverified = 0
     args = {"Bucket": BUCKET, "Prefix": PREFIX}
-    for _ in range(MAX_PAGES):
+    for page_number in range(1, MAX_PAGES + 1):
         if context.get_remaining_time_in_millis() < 35000:
             return anomaly(batch, "audit_incomplete")
         page = s3.list_objects_v2(**args)
@@ -93,15 +97,18 @@ def audit(s3, context, batch, success, snapshot, slot):
                 owners[item["Key"]] = match[1]
         if not page["IsTruncated"] or len(owners) == len(wanted):
             break
-        args["ContinuationToken"] = page["NextContinuationToken"]
+        if page_number < MAX_PAGES:
+            args["ContinuationToken"] = page["NextContinuationToken"]
     else:
-        return anomaly(batch, "audit_incomplete")
+        # A truncated listing cannot establish absence for the unresolved hashes.
+        unverified = len(wanted) - len(owners)
 
-    missing = len(wanted) - len(owners)
+    missing = len(wanted) - len(owners) - unverified
     stale = invalid = unavailable = 0
-    for key, uid in owners.items():
+    for index, (key, uid) in enumerate(owners.items()):
         if context.get_remaining_time_in_millis() < 35000:
-            return anomaly(batch, "audit_incomplete")
+            unverified += len(owners) - index
+            break
         try:
             obj, tag = read(s3, key)
             if not tag:
@@ -112,13 +119,18 @@ def audit(s3, context, batch, success, snapshot, slot):
             invalid += 1
         except AWS_ERRORS:
             unavailable += 1
+    if missing or stale or invalid or unavailable:
+        action = "operations_anomaly"
+    elif unverified:
+        action = "audit_incomplete"
+    else:
+        action = "operations_checked"
     emit(
-        "operations_anomaly"
-        if missing + stale + invalid + unavailable
-        else "operations_checked",
+        action,
         {"batchId": batch},
-        reason="publication_audit",
-        sampled=len(wanted),
+        reason="audit_incomplete" if unverified else "publication_audit",
+        sampled=len(wanted) - unverified,
+        unverified=unverified,
         successfulTargets=len(success),
         missing=missing,
         stale=stale,

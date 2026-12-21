@@ -14,6 +14,7 @@ from botocore.session import Session
 from botocore.validate import validate_parameters
 from build_results import build
 from inspect_batch import inspect
+from pipeline import monitor
 from pipeline.core import (
     BUCKET,
     FUNCTION,
@@ -1287,9 +1288,19 @@ class PipelineTest(unittest.TestCase):
 
     def test_monitor_incomplete_list_not_missing(self):
         self.completed_monitor()
+        first = min(k for k in self.s3.files if k.startswith("results/users/"))
+        self.s3.files[first] = (b"{}", "invalid")
+        self.s3.pages.clear()
         with patch("pipeline.monitor.MAX_PAGES", 1):
             self.sweep()
-        self.assertEqual(self.anomalies()[-1]["reason"], "audit_incomplete")
+        report = self.anomalies()[-1]
+        self.assertEqual(len(self.s3.pages), 1)
+        self.assertEqual(report["reason"], "audit_incomplete")
+        self.assertEqual(report["sampled"], 1)
+        self.assertEqual(report["invalid"], 1)
+        self.assertEqual(report["unverified"], report["successfulTargets"] - 1)
+        self.assertGreater(report["unverified"], 0)
+        self.assertEqual(report["missing"], 0)
         with patch.object(
             self.s3, "list_objects_v2", side_effect=error(403, "AccessDenied")
         ):
@@ -1322,6 +1333,108 @@ class PipelineTest(unittest.TestCase):
         self.context.get_remaining_time_in_millis.return_value = 30000
         self.assertEqual(self.sweep(), 0)
         self.assertEqual(self.anomalies()[-1]["reason"], "audit_incomplete")
+
+    def test_completed_repair_defers_hourly_object_reads(self):
+        self.completed_monitor()
+        previous = dict(
+            self.s3.obj(),
+            status="PROCESSING",
+            lastProgressAt=iso(self.time - timedelta(minutes=5)),
+            completedAt=None,
+        )
+        self.s3.files[KEY] = (encode(previous), "unfinished")
+        self.s3.pages.clear()
+        self.assertEqual(self.sweep(), 1)
+        self.assertEqual(self.s3.obj()["schedule"]["target"], "RESULT")
+        self.assertFalse(self.s3.pages)
+        self.assertIn("audit_deferred", self.logs.getvalue())
+        self.assertNotIn("operations_checked", self.logs.getvalue())
+        self.assertFalse(self.anomalies())
+
+    def assert_audit(self, found, issue=None):
+        names = [f"u{i}" for i in range(5)]
+        s3 = Mock()
+        pages = []
+        for i in range(4):
+            ids = names if found == 5 else names[i : i + 1] if i < found else []
+            pages.append(
+                {
+                    "KeyCount": len(ids),
+                    "IsTruncated": found != 5,
+                    "NextContinuationToken": str(i + 1),
+                    "Contents": [
+                        {"Key": f"results/users/{uid}/latest.json"} for uid in ids
+                    ],
+                }
+            )
+        s3.list_objects_v2.side_effect = pages
+
+        def get(client, key):
+            uid = key.split("/")[2]
+            obj = dict(EXPECTED[EMPTY], userId=uid)
+            if uid == "u0":
+                if issue == "missing":
+                    return None, None
+                if issue == "invalid":
+                    return {}, "etag"
+                if issue == "stale":
+                    obj["snapshotAt"] = "2020-01-01T00:00:00Z"
+                if issue == "unavailable":
+                    raise error(403, "AccessDenied")
+            return obj, "etag"
+
+        with patch("pipeline.monitor.read", side_effect=get) as read:
+            monitor.audit(
+                s3,
+                self.context,
+                BATCH,
+                set(map(monitor.digest, names)),
+                monitor.stamp(EXPECTED[EMPTY]["snapshotAt"]),
+                0,
+            )
+        self.assertEqual(s3.list_objects_v2.call_count, 1 if found == 5 else 4)
+        self.assertEqual(read.call_count, found)
+        report = json.loads(self.logs.getvalue().splitlines()[-1])
+        self.assertEqual(report["batchId"], BATCH)
+        self.assertEqual(report["sampled"], found)
+        self.assertEqual(report["successfulTargets"], 5)
+        self.assertEqual(report["unverified"], 5 - found)
+        for field in ("missing", "stale", "invalid", "unavailable"):
+            self.assertEqual(report[field], int(field == issue))
+        self.assertEqual(
+            report["reason"], "publication_audit" if found == 5 else "audit_incomplete"
+        )
+        self.assertEqual(report["action"] == "operations_anomaly", bool(issue))
+        if not issue:
+            self.assertEqual(
+                report["action"],
+                "operations_checked" if found == 5 else "audit_incomplete",
+            )
+
+    def test_publication_filter_coverage(self):
+        self.assert_audit(0)
+        for found in (4, 5):
+            for issue in (None, "missing", "stale", "invalid", "unavailable"):
+                with self.subTest(found=found, issue=issue):
+                    self.assert_audit(found, issue)
+
+    def test_repair_error_defers_then_resumes(self):
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.s3.denied.add(LOCK)
+        with self.assertRaises(Failure) as caught:
+            self.sweep()
+        self.assertEqual(caught.exception.code, "ANALYTICS_011")
+        self.assertFalse(self.s3.pages)
+        reports = [json.loads(line) for line in self.logs.getvalue().splitlines()]
+        self.assertEqual(
+            [r["reason"] for r in reports if r["action"] == "audit_deferred"],
+            ["recovery_priority"],
+        )
+        self.assertFalse(self.anomalies())
+        self.s3.denied.clear()
+        self.assertEqual(self.sweep(3600), 0)
+        self.assertIn("operations_checked", self.logs.getvalue())
 
     def test_monitor_rotation(self):
         self.completed_monitor()
