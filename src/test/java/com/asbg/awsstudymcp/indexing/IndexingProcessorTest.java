@@ -151,6 +151,33 @@ class IndexingProcessorTest {
 	}
 
 	@Test
+	void 최신_벡터를_다시_쓰다_실패하면_PENDING으로_돌려_재전달에서_다시_쓴다() {
+		String qaId = put("q", Domain.TECH);
+		// 작업 B가 v2를 끝낸 뒤 작업 A가 v1 벡터로 덮어쓰고, A의 v2 다시 쓰기는 실패한다.
+		embedding.onEmbed = () -> {
+			embedding.onEmbed = null;
+			rate(qaId, Rating.CONFUSED);
+			processor.process(event(Op.UPDATE_META, qaId), 1);
+			vectors.onPut = () -> {
+				vectors.onPut = null;
+				vectors.failure = new RuntimeException("throttled");
+			};
+		};
+
+		assertThatThrownBy(() -> processor.process(event(Op.UPSERT, qaId), 1)).isInstanceOf(IndexingException.class);
+		assertThat(vectors.metadata.get(qaId).version()).isEqualTo(1L);
+		assertThat(snapshot(qaId).embeddingStatus()).isEqualTo(EmbeddingStatus.PENDING);
+
+		vectors.failure = null;
+		processor.process(event(Op.UPSERT, qaId), 2);
+
+		assertThat(vectors.metadata.get(qaId).version()).isEqualTo(2L);
+		QaSnapshot qa = snapshot(qaId);
+		assertThat(qa.embeddingStatus()).isEqualTo(EmbeddingStatus.COMPLETED);
+		assertThat(qa.indexedVersion()).isEqualTo(2L);
+	}
+
+	@Test
 	void version_충돌이_마지막_수신까지_계속되면_FAILED를_남긴다() {
 		String qaId = put("q", Domain.TECH);
 		vectors.onPut = () -> rate(qaId, Rating.CONFUSED);

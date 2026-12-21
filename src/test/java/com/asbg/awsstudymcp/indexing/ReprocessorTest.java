@@ -136,6 +136,19 @@ class ReprocessorTest {
 	}
 
 	@Test
+	void 읽은_뒤_인덱싱이_끝난_QA는_재처리_횟수를_올리지_않는다() {
+		String qaId = put(OLD, Map.of("embeddingStatus", s("PROCESSING")));
+		QaSnapshot read = snapshot(qaId);
+		// 재처리가 PROCESSING으로 읽은 사이 인덱싱이 끝난다 (version은 그대로).
+		processor().process(IndexingEvent.of(Op.UPSERT, user, qaId, NOW), 1);
+
+		assertThat(store.claimRetry(read, MODEL, Reprocessor.MAX_ATTEMPTS)).isFalse();
+		assertThat(snapshot(qaId).embeddingAttempts()).isZero();
+		// 모델이 바뀌면 같은 항목도 다시 재처리 대상이다.
+		assertThat(store.claimRetry(read, "gemini-embedding-3", Reprocessor.MAX_ATTEMPTS)).isTrue();
+	}
+
+	@Test
 	void 정합성_점검은_QA_없는_벡터를_지우고_버전이_다른_벡터를_다시_처리한다() {
 		String ok = put(OLD, Map.of());
 		String stale = put(OLD, Map.of());

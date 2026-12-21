@@ -99,7 +99,7 @@ class IndexingProcessor {
 				continue;
 			}
 			List<Float> vector = vectorFor(event.op(), qa, embedded);
-			vectors.put(qa.qaId(), vector, qa);
+			putVector(qa, vector, indexed);
 
 			Optional<QaSnapshot> after = store.find(event.userId(), event.qaId());
 			if (after.isEmpty()) {
@@ -117,6 +117,29 @@ class IndexingProcessor {
 			log.atInfo().addKeyValue("qaId", qa.qaId()).addKeyValue("attempt", attempt).log("인덱싱 중 QA 변경, 다시 처리");
 		}
 		throw new VersionConflictException("version 충돌이 " + MAX_VERSION_RETRIES + "번 이어짐");
+	}
+
+	/**
+	 * @param rewriting 이미 완료 표시된 최신 버전을 다시 쓰는 중인지 (이 실행이 이전 버전 벡터로 덮어쓴 뒤)
+	 */
+	private void putVector(QaSnapshot qa, List<Float> vector, boolean rewriting) {
+		try {
+			vectors.put(qa.qaId(), vector, qa);
+		}
+		catch (RuntimeException e) {
+			if (rewriting) {
+				// 완료 표시가 그대로면 재전달된 메시지가 완료 검사에서 끝나 이전 버전 벡터가 남는다.
+				// PENDING으로 돌려 재전달·주기 재처리가 다시 쓰게 한다. 그 사이 바뀌었으면 그 작업이 처리한다.
+				try {
+					store.markPending(qa);
+				}
+				catch (RuntimeException markFailure) {
+					// 하루 1번 정합성 점검이 qaVersion 불일치로 다시 잡는다.
+					e.addSuppressed(markFailure);
+				}
+			}
+			throw e;
+		}
 	}
 
 	private List<Float> vectorFor(IndexingEvent.Op op, QaSnapshot qa, Map<String, List<Float>> embedded) {

@@ -70,13 +70,20 @@ class QaIndexStore {
 	}
 
 	/**
-	 * 재처리 발행 전에 횟수를 1 올린다. 이미 max번 발행했거나 그 사이 바뀌었으면 false.
+	 * 재처리 발행 전에 횟수를 1 올린다. 이미 max번 발행했거나, 그 사이 바뀌었거나, 그 사이 인덱싱이 끝났으면 false.
 	 * 재처리 Lambda가 겹쳐 돌아도 상한을 넘지 않도록 조건부로 올린다.
+	 * 인덱싱 완료는 version을 올리지 않으므로, 읽은 뒤 완료된 항목의 횟수를 올리지 않게 완료 여부도 확인한다
+	 * (완료가 횟수를 지운 뒤 다시 올리면 지울 실행이 없어 상한에 막힌다).
 	 */
-	boolean claimRetry(QaSnapshot qa, int max) {
+	boolean claimRetry(QaSnapshot qa, String model, int max) {
+		Map<String, AttributeValue> values = new HashMap<>();
+		values.put(":v", n(qa.version()));
+		values.put(":completed", s(EmbeddingStatus.COMPLETED.name()));
+		values.put(":model", s(model));
+		values.put(":one", n(1));
+		values.put(":max", n(max));
 		return update(qa, "ADD #attempts :one",
-				SAME_VERSION + " AND (attribute_not_exists(#attempts) OR #attempts < :max)",
-				new HashMap<>(Map.of(":v", n(qa.version()), ":one", n(1), ":max", n(max))));
+				SAME_VERSION + NOT_INDEXED + " AND (attribute_not_exists(#attempts) OR #attempts < :max)", values);
 	}
 
 	/**
