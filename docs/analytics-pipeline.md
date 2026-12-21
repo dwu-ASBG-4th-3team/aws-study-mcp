@@ -1,11 +1,11 @@
 # Gate A3 정기 학습 분석
 
-2026-12-19 KST 기준 Lambda 3개 배포와 반복 Scheduler 2개 활성화를 완료했다. 대상 0명인 검증 배치가 정상 종료됐다. 첫 사용자별 정기 게시 검증은 12월 20일 03시 실행 후 진행한다.
+2026-12-21 KST 기준 12월 20·21일 정기 게시와 21일 Check 교체 후 첫 정시 검사를 확인했다. 마지막 QA 삭제 후 정상 0건 검증은 22일 예정이다.
 [Gate A1 분석 근거](../analytics/README.md) · [INT-006과 REST 계약](analytics-api.md) · [삭제 정책](erd-spec.md)
 
 ## AWS 구축 현황
 
-아래는 담당자가 콘솔에서 확인해 전달한 서울 리전(ap-northeast-2) 설정이다. 이번 로컬 작업에서는 실환경을 호출하거나 변경하지 않았다.
+서울 리전(ap-northeast-2)의 콘솔 구축 기록과 배포 후 읽기 전용 조회 결과를 정리했다. 검증 시각은 별도 표기가 없으면 KST다.
 
 |서비스|확인된 구성|
 |---|---|
@@ -14,7 +14,7 @@
 |Lifecycle|raw/snapshots/ 및 athena-output/ 7일, results/users/ 및 batch-state/ 자동 만료 규칙 없음|
 |Glue|clfqa_dev_analytics.qa_export, JSON, 파티션 없음, org.apache.hadoop.mapred.TextInputFormat, org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat, org.openx.data.jsonserde.JsonSerDe, case.insensitive=true|
 |Athena|clfqa-dev-analytics 활성, 엔진 3, 클라이언트 설정 재정의 활성, s3://clfqa-dev-analytics-asbg4/athena-output/ 강제, 쿼리당 100MB 스캔 제한, CloudWatch 지표 게시 활성|
-|CloudWatch|기존 경보 7개 유지, 분석 경보 6개 추가. 분석 Lambda 로그 그룹 3개 보존 기간 7일|
+|CloudWatch|분석 필터 7개, 경보 8개, Lambda 로그 그룹 3개 각각 7일 보존|
 
 7일 이후 원본이나 CSV가 만료되면 상태만으로 해당 실행을 재현할 수 없다. 파일 부재를 정상 빈 입력으로 해석하지 않는다. 기존 결과를 유지하고 다음 정상 스냅샷으로 복구한다. PITR 35일은 중간 파일의 보존을 연장하지 않는다. 버전 관리가 꺼져 있어 이전 객체 버전으로 복구할 수 없다. Glue는 기존 스키마와 SerDe를 유지하고 Location만 갱신한다. Athena 스캔량 100MB와 Result CSV 32MiB 제한은 별개다.
 
@@ -30,7 +30,14 @@ Python 3.13 x86_64를 사용한다. A1 표준 라이브러리와 zoneinfo, datet
 |clfqa-dev-analytics-check|pipeline.handlers.check|60초 / 256 MB|INT-005 Export 확인, 공유 Glue 변경, Athena 제출과 확인, Result 예약|
 |clfqa-dev-analytics-result|pipeline.handlers.result|300초 / 512 MB|INT-005 CSV 처리, 지표 계산, 검증, 사용자별 체크포인트와 조건부 게시|
 
-세 함수에 공통 ZIP을 배포했다. 각각 임시 저장 공간은 512 MB이며 VPC 연결과 Function URL은 없다. 로컬 산출물은 `build/analytics/analytics-lambda.zip`이다.
+세 함수의 임시 저장 공간은 각각 512MB이며 VPC 연결과 Function URL은 없다. 12월 19일 공통 ZIP을 배포했고 12월 21일 13:31:37 KST에 Check만 교체했다. 실행 역할, Handler, 메모리, 제한 시간, 환경변수는 유지했다. 각 AWS CodeSha256과 로컬 파일의 해시가 일치했다.
+
+|함수|배포물|CodeSha256|
+|---|---|---|
+|Start·Result 및 Check 롤백용|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
+|Check|`build/analytics/monitoring-20261221/analytics-lambda.zip`|`2msPDZzeDPWtRBPOMx3SBk2GXimCgIR+mjmYgEfTlnU=`|
+
+두 ZIP은 `pipeline/recovery.py`와 `pipeline/monitor.py`만 다르다. 재현 시 기존 ZIP을 보존하기 위해 별도 출력 경로를 사용한다.
 루트는 pipeline/, extract.sql, build_results.py 및 SDK 의존성이다. 테스트와 사용자 fixture는 제외한다.
 저장소 루트 PowerShell에서 다음과 같이 재현한다. build/a3-deps는 비어 있는 디렉터리에서 준비한다.
 
@@ -38,7 +45,7 @@ Python 3.13 x86_64를 사용한다. A1 표준 라이브러리와 zoneinfo, datet
 python -m pip install --no-compile --only-binary=:all: --platform manylinux2014_x86_64 --python-version 3.13 --target build/a3-deps -r analytics/requirements.txt
 $env:PYTHONPATH='build/a3-deps'
 python -B -m unittest discover -s analytics
-python -B analytics/package_lambda.py --deps build/a3-deps
+python -B -c "import sys; from pathlib import Path; sys.path.insert(0,'analytics'); import package_lambda as p; p.BUILD=p.BUILD/'rebuild'; p.package(Path('build/a3-deps').resolve())"
 $env:GEMINI_API_KEY=''
 $env:RUN_GEMINI_SMOKE='false'
 $env:RUN_GEMINI_QUALITY_SMOKE='false'
@@ -50,7 +57,7 @@ $env:RUN_STUDY_STORAGE_INTEGRATION='false'
 --deps 생략 시 패키지 스크립트가 직접 내려받는다. 압축 해제 후 격리된 Python에서 세 함수, SQL, 시간대, SDK 요청 모델과 재시도 설정을 확인한다.
 test_pipeline.reconstructed()는 실제 fixture를 기초로 재구성한 합성 28행이다. QA 18, FB_HISTORY 4, MSG 3, SESSION 3을 사용한다.
 이 CSV를 verify_export.verify에 넣어 DuckDB로 SQL을 재실행했다. fixture와 동일한 시각을 적용하면 세 문서의 모든 필드가 일치한다.
-원본 Athena CSV는 이번 작업에서 확보하지 못했다. 원본 확보 후 DuckDB가 있는 환경에서 `python analytics/verify_export.py <CSV경로>`로 재검증한다.
+Gate A1 원본 28행 CSV는 확보하지 못했다. 12월 20·21일 정기 배치는 각 날짜의 실제 Athena CSV를 사용해 검증했다.
 
 ### 세 함수 공통 설정
 
@@ -79,21 +86,21 @@ Result 입력은 이번 구현에서 정의한 내부 계약 `{"eventType":"ANAL
 
 ### INT-005 내부 복구 점검 추가
 
-기존 Check를 호출하는 복구 예약도 ENABLED다. 이름·그룹·주기·대상·역할·활성화는 배포 기록에 근거한다. 입력은 코드 계약이며 세부 전달 설정은 기존 구성안과 실제 확인 범위를 구분한다.
+기존 Check를 호출하는 복구 예약은 ENABLED다. 실제 대상, 입력, 주기와 전달 정책을 확인했다.
 
 |항목|값|
 |---|---|
 |이름 / 그룹|clfqa-dev-analytics-recovery-check / default|
-|주기|2분 간격. 기존 구성안은 rate(2 minutes), UTC, FlexibleTimeWindow OFF, ActionAfterCompletion NONE|
+|주기|rate(2 minutes), UTC, FlexibleTimeWindow OFF, ActionAfterCompletion NONE|
 |대상|arn:aws:lambda:ap-northeast-2:202111353453:function:clfqa-dev-analytics-check|
 |입력|예정 시각과 batchId 없이 `{"eventType":"ANALYTICS_BATCH_RECOVERY_CHECK"}`|
 |실행 역할|arn:aws:iam::202111353453:role/clfqa-dev-analytics-scheduler-role|
-|복구 반복 예약의 전달 정책|기존 구성안은 MaximumRetryAttempts 3, MaximumEventAgeInSeconds 180. 실제 콘솔의 세부 옵션과 입력 원문은 별도 대조 필요|
+|복구 반복 예약의 전달 정책|MaximumRetryAttempts 3, MaximumEventAgeInSeconds 180|
 |후속 일회성 예약의 코드 설정|MaximumRetryAttempts 3, MaximumEventAgeInSeconds 180. 충돌 시 GetSchedule 응답에도 동일한 기준 적용|
 
 SDK는 API 호출당 최초 포함 최대 3회다. [Scheduler 전달](https://docs.aws.amazon.com/scheduler/latest/APIReference/API_RetryPolicy.html)은 최초 이후 최대 3회이며 이벤트 수명 내에서만 시도한다. Lambda 수락 후 [비동기 함수 오류](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)는 기본 추가 2회로 배포 시 실제 설정을 확인한다. Lease 경합으로 정상 반환하면 함수 오류 재시도에 의존할 수 없다. 점검은 전달 실패 원인을 단정하지 않고 저장된 진행 상태로 판단한다.
 
-- Check는 KST 당일과 직전 7일 키 및 Glue 잠금 소유자를 직접 읽는다. Start도 신규 Export와 예약 성공 후 전날 및 잠금 소유자를 별도로 확인한다. 소유자는 날짜 제한이 없다. 날짜별 키 부재는 건너뛰며 소유 상태 누락과 읽기 실패는 오류로 기록한다. 상태 자체가 생성되지 않은 정기 시작 누락은 별도 경보와 원래 scheduledAt 재전달이 필요하다.
+- Check는 KST 당일과 직전 7일 키 및 Glue 잠금 소유자를 직접 읽는다. Start도 신규 Export와 예약 성공 후 전날 및 잠금 소유자를 별도로 확인한다. 소유자는 날짜 제한이 없다. 날짜별 키 부재는 건너뛰며 소유 상태 누락과 읽기 실패는 오류로 기록한다. 상태 자체가 생성되지 않은 정기 시작 누락은 운영 감시가 경고한다. 자동 시작하지 않으므로 원인 조사 후 원래 scheduledAt 재전달 여부를 판단한다.
 - 종료 상태, 유효 Lease(75초 또는 Result 330초), 예정 시각 +180초까지의 예약을 보호한다. 예약과 Lease가 모두 없으면 마지막 갱신 후 180초를 기다린다. ETag로 복구 권한을 확보한 실행만 약 60초 후 초기화는 원래 scheduledAt으로 Start, Export와 쿼리는 Check, 처리는 Result를 예약한다. 동일 배치의 게시 모드는 유지한다. 무진행 복구 예약 3회 소진 후 ANALYTICS_012로 종료한다.
 - 2분 주기는 예정 시각 이후 통상 4~6분 내 재호출을 목표로 한다. Lease, 실제 전달 지연과 함수 잔여 시간에 따라 더 늦어질 수 있다. Export 60분과 Athena 10분은 연장하지 않는다. ID 유실 시 제한 내 동일 토큰으로 복구한다. 만료 후 종료 불명 쿼리는 잠금을 유지한다.
 - PROCESSING은 분할 실행을 허용한다. 사용자별 진행 저장이 30분간 없거나 쿼리 시작부터 7일이 경과하면 다음 판정에서 ANALYTICS_011로 닫는다. 30분은 300초 실행 여러 회와 전달 지연을 고려한 초기 기준이며 7일은 CSV 보존 한계다.
@@ -191,7 +198,7 @@ Scheduler 실행 역할은 scheduler.amazonaws.com 신뢰, aws:SourceAccount=202
 
 AWS 리소스 수준 권한 근거는 [DynamoDB](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazondynamodb.html), [S3](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazons3.html), [Glue](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsglue.html), [Athena](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonathena.html), [Scheduler](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoneventbridgescheduler.html), [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsidentityandaccessmanagementiam.html), [Lambda](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awslambda.html), [Logs](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazoncloudwatchlogs.html)를 참조한다.
 
-위 표는 분석 Lambda 실행 역할에 필요한 권한 목록이다. 기존 두 역할로 배포했고 검증 배치가 사용한 정상 경로는 동작했다. 사용자 결과 쓰기, 취소, 복구 등 실행되지 않은 경로의 실효 권한까지 확인한 것은 아니다.
+위 표는 실행 역할에 필요한 권한이다. 실제 게시와 Check의 사용자 결과 조회가 성공했다. 정책 전체나 강제 취소·장애 복구 등 미실행 경로의 실효 권한은 확인하지 않았다.
 
 - ListObjectsV2에는 버킷 ARN B의 s3:ListBucket이 필요하다. 기존 권한이 results/users/ 요청을 허용하면 별도 Action 추가는 필요 없다. 다른 prefix만 허용한다면 범위를 추가한다. 미존재 객체 GET의 404 판별과 배치 상태·잠금 접근은 별도 확인한다. 검증 전용 단계에도 기존 latest.json GetObject가 필요하다.
 - 검증 전용 단계에는 사용자 결과 PutObject를 부여하지 않아도 된다. 상태와 잠금, Athena 출력, Export 원본 권한은 필요하다. 어떤 단계도 사용자 결과 DeleteObject를 호출하지 않는다.
@@ -210,33 +217,44 @@ AWS 리소스 수준 권한 근거는 [DynamoDB](https://docs.aws.amazon.com/ser
 |사용자|targetCount=0, processedUserCount=0, validatedUserCount=0, publishedUserCount=0, failedUserCount=0|
 |복구 및 정리|recoveryCount=0, errorCode=null, lease=null, schedule=null, catalogSafe=true, Glue 전역 잠금 owner=null|
 
-Start의 Export 요청, S3 배치 상태 저장, 일회성 예약으로 연결된 Check, Glue Location 변경, Athena 실행, Result 종료와 잠금 해제까지 확인했다. 기존 fixture 사용자 3명은 제외되고 실제 QA는 오후에 생성됐다. 기존 테스트 결과 3개는 유지됐다. **분석 대상이 없어 사용자별 JSON 생성·검증과 게시 성공은 확인되지 않았다.**
+Start의 Export 요청, S3 배치 상태 저장, 일회성 예약으로 연결된 Check, Glue Location 변경, Athena 실행, Result 종료와 잠금 해제까지 확인했다. 기존 fixture 사용자 3명은 제외되고 실제 QA는 오후에 생성됐다. 기존 테스트 결과 3개는 유지됐다. 이 검증 배치에서는 대상이 없어 사용자별 게시를 수행하지 않았다.
 
-### 로컬 회귀 검증과 배포물
+## 정기 publish 검증 (2026-12-20~21 KST)
 
-- 기준 커밋 `938738d1462794734e6e1fb3dad71a1e392c2864`에서 Python 87건 통과, Ruff 검사와 포맷 검사 통과. 재구성한 CSV와 DuckDB SQL 재실행에서 각각 fixture 3개가 일치했다.
-- Gradle test 506건 중 498건 통과(분석 39건 포함), 실패·오류 0건, 외부 연동 8건 생략. Gemini 키를 비워 임베딩 1건, 실행 플래그를 꺼 생성 1건·품질 2건·RAG 1건·저장소 연동 3건을 제외했다.
-- 기존 로컬 ZIP 18,563,340 bytes, SHA-256 `fcf28e40f6f5d2598883f78e225a0abe8d7914f744c1862a29a1550da5fbe39d`. 소스 12개 일치, 의존성 7개와 격리 환경의 Handler 3개 및 복구 분기를 확인했다. AWS에 업로드된 파일의 해시와는 비교하지 않았다.
+|실제 측정 항목|analytics-20261220|analytics-20261221|
+|---|---:|---:|
+|snapshotAt (KST)|02:55:38.766|02:55:38.826|
+|실행 구간 (KST)|03:00:37.083~03:09:32.307|03:00:37.160~03:06:37.070|
+|처리 시간|535.224초|359.910초|
+|Export 항목 수 / 소요 시간|52건 / 294.384초|71건 / 122.921초|
+|Athena 실행 / 스캔|758ms / 5,657B|644ms / 8,423B|
+|게시 성공 / 대상|2/2|7/7|
+|실패 / 복구 횟수|0 / 0|0 / 0|
+|종료 상태|COMPLETED|COMPLETED|
 
-### 실제 사용자 검증 계획
+두 배치 모두 Check 교체 전에 실행됐다. Export와 Athena 시간은 서비스 응답 기준이며 후속 확인 대기를 포함한 배치 상태의 exportMs·queryMs와 구분한다.
 
-12월 19일 오후 Postman과 Cognito 인증으로 IAM 관련 SECURITY QA 4건을 저장했다. CONFUSED 2건, UNDERSTOOD 1건, 미평가 1건이다. 별도로 생성한 S3 질문 1건은 MESSAGE로만 남겼다.
+### 테스트 계정의 데이터 변화
 
-**아래 값은 예상치다.** 계정 전체 QA 수와 실제 primaryTag는 직접 확인하지 않았다. 다른 QA가 없고 네 건 모두 primaryTag가 iam이며 QA와 피드백이 스냅샷에 반영되고 최근 7개 KST 날짜에 속한다고 가정한다.
+두 날짜의 Export 원본과 Athena CSV를 비교했다. 20일은 첫 게시와 REST-006·007 조회를 확인했다. 이전 latest.json은 버전 관리가 없어 CSV에서 재계산했다. 21일은 해당 계정의 CSV 재계산 결과와 실제 latest.json 전체가 일치했다.
 
-|검증 대상|예상 결과|
-|---|---|
-|REST-006|totalQuestions=4, recentQuestions=4. SECURITY questionCount=4, ratedCount=3, confusedCount=2, understoodCount=1, wrongCount=0, confusionRate=50%, understoodRate=33.33%|
-|복습|SECURITY reviewScore=62.5 (0.6 × 50 + 0.3 × 75 + 0.1 × 100), reviewPriority=HIGH. 취약 개념 iam, CONFUSED 2건 우선 후 미평가 WEAK_TOPIC 1건|
-|REST-007 전체 및 SECURITY|taggedQuestionCount=4, totalRepeatCount=3, repeatRate=75%. 미저장 S3 메시지는 집계에서 제외|
+|항목|12월 20일|12월 21일|
+|---|---:|---:|
+|전체 / 최근 QA|4 / 4|4 / 4|
+|SECURITY / CONCEPTS|4 / 0|3 / 1|
+|SECURITY 평가 / 이해 / 혼동|3 / 1 / 2|2 / 2 / 0|
+|SECURITY 이해율 / 혼동률|33.33% / 50%|100% / 0%|
+|전체 반복 수 / 태그 보유 수 / 반복률|3 / 4 / 75%|2 / 4 / 50%|
+|SECURITY 복습 점수 / 우선순위|62.5 / HIGH|null / INSUFFICIENT_DATA|
+|추천 질문 수|3|1|
 
-|정기 실행(KST)|검증 계획|
-|---|---|
-|12월 20일 03:00|첫 publish 배치 analytics-20261220의 snapshotAt과 종료 상태, 카운터, 해당 계정의 latest.json 갱신 시각을 확인한다. 동일 계정으로 REST-006에서 전체 학습 요약과 도메인별 통계를 확인하고, REST-007에서 전체 조회와 도메인 필터 조회를 각각 수행한다. 실제 태그와 지표를 예상값과 대조하고 미저장 MESSAGE가 집계에서 제외됐는지 확인한다.|
-|12월 21일 03:00|첫 결과 확인 후 추가·변경한 QA와 피드백, 일부 QA 삭제 반영 및 세션 삭제 후 저장 QA 유지를 검증한다.|
-|12월 22일 03:00|마지막 QA 삭제가 반영된 스냅샷에서 기존 결과가 정상 0건으로 갱신되는지 확인한다. analysisAvailable=true, totalQuestions=0, 기본 도메인 4개 및 빈 추천·반복 목록을 확인한다.|
+- 한 QA의 피드백이 CONFUSED에서 UNDERSTOOD로 바뀌었고 물리 삭제한 QA는 다음 Export와 집계에서 빠졌다. 삭제된 세션의 저장 QA와 피드백은 유지됐다.
+- 신규 CONCEPTS QA의 실제 primaryTag는 `amazon s3`였다. 기존 질문과 같은 세션임을 확인했으나 특정 메시지 ID와의 직접 연결은 확인하지 못했다. SESSION·MSG 자체는 두 날짜 모두 활성 QA 집계에서 제외됐다.
+- 21일 SECURITY의 평가 수가 3건 미만이어서 점수는 null이다. 취약 개념 iam은 유지되고 미평가 질문 1건만 WEAK_TOPIC으로 추천됐다.
 
-각 변경은 해당 스냅샷 전에 PITR에 반영돼야 한다. 종료 상태를 삭제하거나 같은 날짜에 Start를 추가 호출하지 않는다. 첫 정기 실행 이후 결과를 웹·배포 담당자에게 공유한다. Gate B·C에서 웹 연동, 실제 장애 복구, 동시 실행, 성능과 비용을 별도 검증한다.
+### 12월 22일 예정
+
+마지막 QA 삭제가 PITR에 반영된 뒤 03시 정기 배치에서 기존 결과 보유 사용자가 다시 선택되는지 확인한다. 최신 snapshotAt, 정상 0건 JSON, 기본 도메인 4개, 빈 추천·반복 목록을 대조한다. REST-006·007의 analysisAvailable=true, 요약 totalQuestions=0, 반복 집계 0과 repeatRate=null을 확인한다. 04시 표본 검사에서 정상 빈 결과에 오탐이 없는지도 확인한다. 기존 상태와 결과를 직접 삭제하거나 같은 날짜에 Start를 재호출하지 않는다.
 
 processedUserCount는 검증 성공, 신규 저장, 기존 최신본 유지의 합이다. 각각 validatedUserCount, publishedUserCount, currentUserCount로 나눠 본다. publishedUserCount는 저장 응답을 확인한 건수다. 응답 유실 후 동일 결과를 확인하면 CURRENT로 기록될 수 있다. 검증 배치가 종료되면 같은 날짜의 설정을 바꿔도 재게시되지 않는다. 상태 삭제로 우회하지 않는다.
 
@@ -244,7 +262,7 @@ processedUserCount는 검증 성공, 신규 저장, 기존 최신본 유지의 �
 
 구조화 로그의 batchId, stage, status, startedAt/endedAt, exportMs, queryMs, scannedBytes, targetCount, processedUserCount, failedUserCount, errorCode, attempts, recoveryCount, duplicate, mode를 사용한다. 단계별로 값이 있을 때 기록하며 시간은 상태 확인 지연을 포함한다. 질문, 답변, 결과 본문, 토큰, 사용자 ID는 출력하지 않는다.
 
-로그 그룹은 `/aws/lambda/clfqa-dev-analytics-{start,check,result}` 세 곳이며 보존 기간은 각각 7일이다. 각 그룹에 FAILED와 PARTIAL_FAILED용 지표 필터를 하나씩 생성했다(총 6개). JSON action과 status를 사용하고 동일한 실패 유형을 CLFQA/Analytics의 공통 지표로 합산한다.
+로그 그룹은 `/aws/lambda/clfqa-dev-analytics-{start,check,result}` 세 곳이며 보존 기간은 각각 7일이다. 각 그룹에 FAILED와 PARTIAL_FAILED용 지표 필터를 하나씩 생성했다(기존 6개). JSON action과 status를 사용하고 동일한 실패 유형을 CLFQA/Analytics의 공통 지표로 합산한다.
 
 |경보|Namespace / 지표|
 |---|---|
@@ -255,7 +273,64 @@ processedUserCount는 검증 성공, 신규 저장, 기존 최신본 유지의 �
 |clfqa-dev-analytics-batch-partial-failed|CLFQA/Analytics BatchPartialFailed|
 |clfqa-dev-analytics-scheduler-errors|AWS/Scheduler InvocationDroppedCount · ScheduleGroup=default|
 
-- 신규 6개 공통 설정은 Sum, 5분, 1 이상, 1/1, 결측 notBreaching이다. ALARM 및 OK 전환 시 SNS `clfqa-dev-alerts`로 통지한다. 기존 7개 포함 총 13개가 점검 당시 정상이고 경보 작업이 활성화돼 있었다.
-- handlers.run과 recovery.scan에서 실패 종료 시 action=end와 status를 기록한다. 실제 필터 표현식과 전달된 JSON의 일치, 장애 시 ALARM 전환과 SNS 수신은 추가 검증한다. 종료 배치의 중복 호출도 end를 남길 수 있어 집계 건수는 batchId와 duplicate를 함께 확인한다.
-- Scheduler 경보는 default 그룹 전체를 감시하므로 다른 예약의 호출 유실도 포함한다. 반대로 Start 호출 자체가 없으면 배치 상태도 없을 수 있다. 경보 OK만으로 정상 게시를 판단하지 않는다.
-- 시작 누락·배치 지연과 결과 미갱신 전용 경보는 아직 없다. 03시 시작, 04시 30분까지 종료, 게시 대상이 있을 때 24시간 내 갱신을 수동 대조한다. 단계별 타임아웃과 Lambda Throttles·Duration은 추가 감시 후보이다.
+- 기존 6개 경보는 Sum, 5분, 1 이상, 1/1, 결측 notBreaching이다. 실패 필터는 action=end와 status를 함께 본다. 중복 종료 로그가 있을 수 있어 batchId와 duplicate를 함께 확인한다.
+- Scheduler 경보는 default 그룹 전체를 감시하므로 다른 예약의 호출 유실도 포함한다. 경보 OK만으로 정상 게시를 판단하지 않는다.
+
+### Gate B·C 운영 감시 실측 (2026-12-21 KST)
+
+기존 2분 복구 예약과 Check를 재사용했다. Lambda와 Scheduler 추가 없이 필터 1개와 경보 2개를 추가해 분석 필터 총 7개, 경보 총 8개가 됐다. 14:01 기준 경보 8개 모두 OK이며 작업이 활성화돼 있었다.
+
+- 13:31:37 배포 후 14:01:22까지 자연 호출 15회 모두 END·REPORT를 확인했다. Errors, Throttles, Timeout, monitor_error, operations_anomaly, 불필요한 복구 예약은 각각 0건이었다.
+- 14:00:26.412 시작, 14:00:26.918 결과 기록, 14:00:26.920 종료. 동일 호출의 Duration 508.09ms, Billed Duration 509ms, 최대 메모리 90/256MB였다. 일반 점검은 초기 호출을 제외한 8회 평균 263.98ms다. 정시 검사 1회와의 차이 244.11ms를 S3 단독 소요 시간으로 해석하지 않는다.
+- 검사 전후 운영 결과 7개와 fixture 3개의 ETag·크기·수정 시각이 유지됐다. 배치 상태는 COMPLETED, 게시 성공 7명, 실패와 복구 0건이었다. 상태 갱신 시각은 그대로였고 Glue Lock owner, lease, schedule은 모두 null이었다.
+
+```json
+{"batchId":"analytics-20261221","action":"operations_checked","reason":"publication_audit","sampled":7,"successfulTargets":7,"missing":0,"stale":0,"invalid":0,"unavailable":0}
+```
+
+운영 이상 경보는 13:44:52, 호출 부족 경보는 13:47:05에 INSUFFICIENT_DATA에서 OK로 전환되고 SNS 작업도 각각 성공했다. 공용 주제에서 두 전환 시각에 해당하는 분 단위 지표 합계는 게시 2건, 전달 성공 4건, 실패 0건이었다. 이메일 구독 2개가 승인됐으며 실제 수신함 도착 여부는 별도 확인 대상이다.
+
+**검증 범위** — AWS에서는 정상 호출과 게시 결과 검사를 확인했다. 배치 미생성·지연, 결과 누락·미갱신·손상, S3 오류, 부분 실패 시 기존 결과 보호, Lease 만료 복구, 중복 실행 및 오래된 snapshotAt 덮어쓰기 방지는 로컬 Mock으로 검증했다. 공용 환경 보호를 위해 장애를 강제 재현하지 않았다. 장애에 따른 실제 ALARM 전환, 대규모 사용자 부하 및 웹 통합은 미검증이다.
+
+#### 판정 기준
+
+Check의 `ANALYTICS_BATCH_RECOVERY_CHECK`가 기존 복구 순회를 마친 뒤 `pipeline/monitor.py`를 호출한다. Start의 전날 점검이나 일반 후속 Check에서는 실행하지 않는다. 복구 시 읽은 당일 상태를 사용하므로 같은 순회에서 상태가 바뀌면 다음 점검에서 반영된다. 경고는 실행권, 재시도, 종료 상태, 게시 모드에 영향을 주지 않는다. 기존 복구 오류도 그대로 전달한다.
+
+| KST 기준 | 판정과 대응 |
+|---|---|
+| 첫 정기 실행일 2026-12-20 이후 매일 03:10부터 | 당일 키가 NoSuchKey와 HTTP 404로 확인될 때만 `batch_missing`. 접근 거부, 일시 오류, 상태 파싱 실패 또는 점검 시간 부족은 `state_unavailable`. daily 예약과 Start 로그, S3 접근을 각각 확인한다. |
+| 04:30부터 | 당일 상태가 COMPLETED, FAILED, PARTIAL_FAILED 이외이면 `batch_delayed`. 마지막 진행 시각, 예약, Lease와 Athena 상태를 점검한다. 04:30은 운영 경고이며 Export 60분, Athena 10분 등 기존 제한은 그대로다. |
+| 03:10 이후 매 점검 | publish의 COMPLETED·PARTIAL_FAILED에 대해 고정 대상 해시 목록과 users 키, SAVED·CURRENT·오류 건수 및 상태를 대조한다. 누락·불일치는 `publication_mismatch`. FAILED는 기존 경보가 담당한다. validate는 게시 검증에서 제외한다. |
+| 04:00~23:00 매시 00분 이상 02분 미만 | 복구 오류가 없고 성공 사용자가 있으면 실제 결과를 표본 점검한다. `publication_audit`의 sampled, successfulTargets, missing, stale, invalid, unavailable 건수를 확인한다. 목록 오류는 `audit_unavailable`, 범위·시간 한도는 `audit_incomplete`, 예상하지 못한 감시 예외는 `monitor_error`다. |
+
+일정은 KST 날짜 기준이다. 자정이 지나면 전날 미생성 경고를 반복하지 않는다. 점검 중 날짜가 바뀌면 관측을 건너뛴다. 첫 실행일은 FIRST_DAILY 상수다. 예약을 의도적으로 중단해도 미생성 경고는 발생할 수 있다.
+
+신규 사용자와 기존 사용자 모두 SAVED 또는 CURRENT가 성공이다. 더 최신이거나 같은 snapshotAt도 인정한다. QA가 0건인 정상 JSON도 동일하게 검증한다. QA 이력이나 기존 결과가 없어 대상이 아닌 사용자는 검사하지 않는다. 처리 실패 사용자의 이전 문서는 정상적으로 보존될 수 있으므로 PARTIAL_FAILED 경보에서 확인하고 성공 표본에서는 제외한다. 대상이 0명이면 S3 추가 조회가 없다. 원천에서 대상 자체가 누락된 경우에는 고정 목록만으로 판별할 수 없다.
+
+상태에 사용자 ID 원문이 없어 `results/users/` 목록에서 경로와 해시를 대조한다. 테스트 fixture를 제외하고 날짜·시간에 따라 정렬한 해시 최대 25개를 순환한다. 목록 최대 4페이지, 요청 전 남은 시간 35초 이상, 목록상 객체당 4 MiB 이하로 제한한다. 이 제한은 감시 전용이다. 목록이 불완전하면 미존재로 판정하지 않는다. 실제 GET 결과의 사용자 일치, JSON 계약과 snapshotAt을 확인한다. 새 로그는 batchId·사유·건수 중심이며 사용자 ID, 해시, 객체 경로와 본문을 남기지 않는다.
+
+이 검사는 시점별 표본이다. 예약 지연으로 관측 구간을 놓치거나 중복 조회할 수 있다. 대규모 목록, 늦은 종료, 샘플 외 사용자, 감시 직후 변경은 누락될 수 있다. 조회 직전의 시간 확인은 네트워크 지연이나 강제 종료를 완전히 방지하지 못한다. 성공 로그 `operations_checked`가 없으면 표본 검증 성공으로 기록하지 않는다. 별도 승인된 읽기 전용 대조 시 해당 날짜의 전체 성공 대상과 실제 객체를 비교한다.
+
+#### CloudWatch 콘솔 설정
+
+Check 로그 그룹 `/aws/lambda/clfqa-dev-analytics-check`의 필터 `clfqa-dev-analytics-operations-anomaly`는 `{ $.action = "operations_anomaly" }`와 일치하면 CLFQA/Analytics의 OperationsAnomaly에 1 Count를 기록한다. 기본값과 Dimension은 없다.
+
+분석 경보 8개 모두 ALARM과 OK 작업에 기존 SNS 주제 `clfqa-dev-alerts`를 연결했다. 아래 두 경보는 각각 EvaluationPeriods=1, DatapointsToAlarm=1이다. 호출 부족 경보의 유일한 차원은 FunctionName=clfqa-dev-analytics-check다.
+
+| 경보 이름 | 지표·통계 | 주기 및 조건 | 평가 | 결측 |
+|---|---|---|---|---|
+| clfqa-dev-analytics-operations-anomaly | CLFQA/Analytics OperationsAnomaly Sum | 300초, 1 이상 | 1/1 | notBreaching |
+| clfqa-dev-analytics-check-low-invocations | AWS/Lambda Invocations Sum | 600초, 3 미만 | 1/1 | breaching |
+
+정상 10분 약 5회 중 0~2회면 호출 부족으로 판단한다. CloudWatch의 추가 과거 데이터 평가와 지표 수집 지연으로 정확히 10분 후 통지가 보장되지는 않는다. Check Lambda 전체 Invocations를 사용해 일반 Check·재시도도 합산되므로 복구 예약 중단을 완전히 식별할 수 없다. 호출 부족 시 예약 ENABLED, 이벤트, Errors, Throttles와 실제 복구 로그를 대조한다.
+
+동일 이상은 2분마다 기록될 수 있다. Sum은 고유 배치 수가 아니다. 경보가 ALARM을 유지하는 동안 매 로그마다 SNS가 발송되지는 않는다. 서로 다른 원인이 한 경보에 합쳐질 수 있고, 시간별 표본 이상은 다음 결측 구간에 OK로 돌아갔다가 반복 통지될 수 있다. OK 전환만으로 복구를 판단하지 않는다. Logs에서 batchId와 reason별로 확인한다.
+
+#### 권한·비용·배포와 롤백
+
+- Lambda 실행 역할의 기존 `s3:ListBucket`(arn:aws:s3:::clfqa-dev-analytics-asbg4, prefix `results/users/`)과 `s3:GetObject`(같은 버킷의 `results/users/*/latest.json` 및 `batch-state/*`) 및 로그 기록 권한을 재사용한다. Check와 Result의 실행 역할이 동일하며 실제 표본 조회가 성공했다. Lambda의 PutMetricData나 sns:Publish 권한은 필요 없다.
+- 운영자는 신규 필터에 logs:PutMetricFilter, 신규 경보에 cloudwatch:PutMetricAlarm, 코드 교체에 lambda:UpdateFunctionCode가 필요하다. 롤백 시 cloudwatch:DeleteAlarms, logs:DeleteMetricFilter가 필요하다. 기존 SNS 정책이 새 경보 ARN의 CloudWatch 발송을 허용하는지 확인한다.
+- 서울 리전 일반 요금 기준 지표 1개 월 $0.30과 표준 경보 2개 각 $0.10으로 월 약 $0.50으로 추정한다. 실제 청구액은 확인하지 않았다. 무료 사용량·세금 제외. 기존 예약 외 추가 정기 호출은 없다. 30일, 매시간 1회씩 20개 구간 모두 실행 시 최대 LIST 2,400회와 GET 15,000회로 계산한다. 재시도, 중복 호출, S3 요청, 로그 수집, Lambda 추가 실행 시간 및 SNS 전달 비용은 별도다. [공식 요금](https://aws.amazon.com/cloudwatch/pricing/)
+- 배포 전 기존 Check ZIP·CodeSha256·설정을 보존한다. 별도 출력 경로에서 공통 패키지를 빌드하여 monitor.py와 세 Handler를 검증한다. 정기 처리 시간대를 피해 Check만 교체해도 된다. 기존 Start의 전날 점검과 Result에는 변경이 필요 없다. 새 패키지에는 recovery.py와 monitor.py를 함께 포함한다.
+- 필터와 경보를 적용하고 자연 발생한 복구 호출, 정상 표본 로그, 잔여 실행 시간, Errors 및 경보 상태를 확인한다. 다음 정기 실행에서 배치와 결과를 대조한다. 강제 실패·수동 호출은 필요 없다.
+- 문제 발생 시 신규 경보 작업을 중지하고 기존 Check 배포본으로 복원한 뒤 신규 경보 2개와 필터 1개만 제거한다. 기존 경보·SNS·예약·상태·잠금·사용자 객체는 유지한다. 코드 복원만으로 경보 설정이 제거되지는 않는다.
