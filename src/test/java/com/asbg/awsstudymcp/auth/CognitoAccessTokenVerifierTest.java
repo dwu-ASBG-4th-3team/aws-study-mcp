@@ -70,6 +70,20 @@ class CognitoAccessTokenVerifierTest {
 	}
 
 	@Test
+	void mcpTokenMustBeBoundToRequestedResource() throws Exception {
+		String resource = "https://mcp.example.com/mcp";
+		String bound = "Bearer " + token(issuer, "access", CLIENT_ID, "user-123",
+				Instant.now().plusSeconds(600), keyPair, resource);
+		String unbound = "Bearer " + token(issuer, "access", CLIENT_ID, "user-123",
+				Instant.now().plusSeconds(600), keyPair);
+
+		assertThat(verifier.extractSubForResource(bound, resource)).isEqualTo("user-123");
+		assertUnauthorizedResource(bound, "https://other.example.com/mcp");
+		assertUnauthorizedResource(unbound, resource);
+		assertThat(verifier.extractSub(unbound)).isEqualTo("user-123");
+	}
+
+	@Test
 	void rejectsMissingOrMalformedAuthorizationHeader() {
 		assertUnauthorized(null);
 		assertUnauthorized("");
@@ -142,6 +156,11 @@ class CognitoAccessTokenVerifierTest {
 
 	private static String token(String tokenIssuer, String tokenUse, String clientId, String sub,
 			Instant expiresAt, KeyPair signingKey) throws Exception {
+		return token(tokenIssuer, tokenUse, clientId, sub, expiresAt, signingKey, null);
+	}
+
+	private static String token(String tokenIssuer, String tokenUse, String clientId, String sub,
+			Instant expiresAt, KeyPair signingKey, String audience) throws Exception {
 		JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
 			.issuer(tokenIssuer)
 			.subject(sub)
@@ -151,6 +170,9 @@ class CognitoAccessTokenVerifierTest {
 		if (expiresAt != null) {
 			claims.expirationTime(Date.from(expiresAt));
 		}
+		if (audience != null) {
+			claims.audience(audience);
+		}
 		SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test-key").build(),
 				claims.build());
 		jwt.sign(new RSASSASigner(signingKey.getPrivate()));
@@ -159,6 +181,12 @@ class CognitoAccessTokenVerifierTest {
 
 	private static void assertUnauthorized(String authorizationHeader) {
 		assertThatThrownBy(() -> verifier.extractSub(authorizationHeader))
+			.isInstanceOf(ApiException.class)
+			.satisfies(error -> assertThat(((ApiException) error).code()).isEqualTo(CommonErrorCode.UNAUTHORIZED));
+	}
+
+	private static void assertUnauthorizedResource(String authorizationHeader, String resource) {
+		assertThatThrownBy(() -> verifier.extractSubForResource(authorizationHeader, resource))
 			.isInstanceOf(ApiException.class)
 			.satisfies(error -> assertThat(((ApiException) error).code()).isEqualTo(CommonErrorCode.UNAUTHORIZED));
 	}

@@ -92,6 +92,7 @@ class McpUserIsolationTest {
 				.subject(token.substring(VALID_PREFIX.length()))
 				.claim("token_use", "access")
 				.claim("client_id", CLIENT_ID)
+				.claim("aud", "https://d2wpgxbf6jk67.cloudfront.net/mcp")
 				.expiresAt(Instant.now().plusSeconds(600))
 				.build();
 		};
