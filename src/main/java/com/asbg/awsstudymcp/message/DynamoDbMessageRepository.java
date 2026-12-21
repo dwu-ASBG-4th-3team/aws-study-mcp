@@ -1,6 +1,7 @@
 package com.asbg.awsstudymcp.message;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +9,8 @@ import java.util.Set;
 
 import org.springframework.stereotype.Repository;
 
+import com.asbg.awsstudymcp.common.ApiException;
+import com.asbg.awsstudymcp.common.CommonErrorCode;
 import com.asbg.awsstudymcp.common.Keys;
 import com.asbg.awsstudymcp.common.Timestamps;
 import com.asbg.awsstudymcp.session.SessionItem;
@@ -19,6 +22,7 @@ import software.amazon.awssdk.enhanced.dynamodb.model.QueryEnhancedRequest;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.DeleteRequest;
 import software.amazon.awssdk.services.dynamodb.model.Put;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
@@ -73,6 +77,12 @@ public class DynamoDbMessageRepository implements MessageRepository {
 
 	@Override
 	public boolean save(MessageItem message, SessionItem readSession, Instant newUpdatedAt, String newTitle) {
+		return save(message, readSession, newUpdatedAt, newTitle, null);
+	}
+
+	@Override
+	public boolean save(MessageItem message, SessionItem readSession, Instant newUpdatedAt, String newTitle,
+			String requestId) {
 		Map<String, String> names = new HashMap<>(Map.of("#pk", Keys.PK, "#updatedAt", "updatedAt"));
 		Map<String, AttributeValue> values = new HashMap<>();
 		values.put(":updatedAt", AttributeValue.fromS(Timestamps.format(newUpdatedAt)));
@@ -97,19 +107,61 @@ public class DynamoDbMessageRepository implements MessageRepository {
 			.conditionExpression("attribute_not_exists(#pk)")
 			.expressionAttributeNames(Map.of("#pk", Keys.PK))
 			.build();
+		var writes = new ArrayList<>(List.of(
+				TransactWriteItem.builder().update(sessionUpdate).build(),
+				TransactWriteItem.builder().put(messagePut).build()));
+		if (requestId != null) {
+			writes.add(TransactWriteItem.builder()
+					.put(answerMarker(message.getUserId(), message.getSessionId(), requestId, false)).build());
+		}
 		try {
-			client.transactWriteItems(r -> r.transactItems(
-					TransactWriteItem.builder().update(sessionUpdate).build(),
-					TransactWriteItem.builder().put(messagePut).build()));
+			client.transactWriteItems(r -> r.transactItems(writes));
 			return true;
 		}
 		catch (TransactionCanceledException e) {
 			List<String> reasons = e.cancellationReasons().stream().map(CancellationReason::code).toList();
+			if (requestId != null && reasons.size() == 3 && "ConditionalCheckFailed".equals(reasons.get(2))) {
+				throw new ApiException(CommonErrorCode.CONFLICT, "이미 중지됐거나 저장된 답변 요청입니다.");
+			}
 			if (!RETRYABLE_REASONS.containsAll(reasons) || reasons.stream().allMatch("None"::equals)) {
 				throw e;
 			}
 			return false;
 		}
+	}
+
+	@Override
+	public boolean hasAnswerOutcome(String userId, String sessionId, String requestId) {
+		return client.getItem(r -> r.tableName(table.tableName()).consistentRead(true)
+				.key(primaryKey(Keys.userPk(userId), Keys.webAnswerSk(sessionId, requestId)))).hasItem();
+	}
+
+	@Override
+	public boolean cancelAnswer(String userId, String sessionId, String requestId) {
+		Put marker = answerMarker(userId, sessionId, requestId, true);
+		try {
+			client.putItem(r -> r.tableName(marker.tableName()).item(marker.item())
+					.conditionExpression(marker.conditionExpression()).expressionAttributeNames(marker.expressionAttributeNames())
+					.expressionAttributeValues(marker.expressionAttributeValues()));
+			return true;
+		} catch (ConditionalCheckFailedException e) {
+			return false;
+		}
+	}
+
+	// The cancellation and MESSAGE transaction contend on the same key across server instances.
+	private Put answerMarker(String userId, String sessionId, String requestId, boolean cancelled) {
+		var item = new HashMap<>(primaryKey(Keys.userPk(userId), Keys.webAnswerSk(sessionId, requestId)));
+		item.put("cancelled", AttributeValue.fromBool(cancelled));
+		item.put("expiresAt", AttributeValue.fromN(Long.toString(Instant.now().plusSeconds(86_400).getEpochSecond())));
+		var put = Put.builder().tableName(table.tableName()).item(item);
+		if (cancelled) {
+			return put.conditionExpression("attribute_not_exists(#pk) OR #cancelled = :yes")
+					.expressionAttributeNames(Map.of("#pk", Keys.PK, "#cancelled", "cancelled"))
+					.expressionAttributeValues(Map.of(":yes", AttributeValue.fromBool(true))).build();
+		}
+		return put.conditionExpression("attribute_not_exists(#pk)")
+				.expressionAttributeNames(Map.of("#pk", Keys.PK)).build();
 	}
 
 	@Override

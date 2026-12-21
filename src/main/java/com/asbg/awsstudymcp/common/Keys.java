@@ -45,6 +45,10 @@ public final class Keys {
 		return "MSG#" + require(sessionId, "sessionId") + "#";
 	}
 
+	public static String webAnswerSk(String sessionId, String requestId) {
+		return "WEB_ANSWER#" + require(sessionId, "sessionId") + "#" + require(requestId, "requestId");
+	}
+
 	public static String idempotencySk(String key) {
 		return "IDEM#" + require(key, "key");
 	}

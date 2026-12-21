@@ -61,6 +61,24 @@ public class MessageService {
 	// 반환하는 createdAt은 논리적 시각이다. 세션의 updatedAt이 현재 시각 이후면 updatedAt + 1ms라서 미래 시각일 수 있다.
 	public MessageItem save(String userId, String sessionId, String question, String answer,
 			List<String> referenceQaIds) {
+		return save(userId, sessionId, question, answer, referenceQaIds, null);
+	}
+
+	public void requirePendingAnswer(String userId, String sessionId, String requestId) {
+		if (messages.hasAnswerOutcome(userId, sessionId, requestId)) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "이미 중지됐거나 저장된 답변 요청입니다.");
+		}
+	}
+
+	public void cancelAnswer(String userId, String sessionId, String requestId) {
+		requireSession(userId, sessionId);
+		if (!messages.cancelAnswer(userId, sessionId, requestId)) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "이미 저장된 답변입니다.");
+		}
+	}
+
+	public MessageItem save(String userId, String sessionId, String question, String answer,
+			List<String> referenceQaIds, String requestId) {
 		SessionIds.require(sessionId);
 		String q = requireText(question, "question", MAX_QUESTION_LENGTH);
 		String a = requireText(answer, "answer", MAX_ANSWER_LENGTH);
@@ -85,7 +103,10 @@ public class MessageService {
 			message.setReferenceCount(references.size());
 
 			boolean autoTitle = last.isEmpty() && SessionItem.DEFAULT_TITLE.equals(session.getTitle());
-			if (messages.save(message, session, updatedAt, autoTitle ? titleFrom(q) : null)) {
+			String title = autoTitle ? titleFrom(q) : null;
+			boolean saved = requestId == null ? messages.save(message, session, updatedAt, title)
+					: messages.save(message, session, updatedAt, title, requestId);
+			if (saved) {
 				return message;
 			}
 		}

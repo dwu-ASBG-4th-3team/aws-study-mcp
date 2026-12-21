@@ -18,6 +18,12 @@ public interface MessageRepository {
 	// 세션의 updatedAt이 읽은 값과 다르거나 다른 트랜잭션과 충돌하면 아무것도 저장하지 않고 false
 	boolean save(MessageItem message, SessionItem readSession, Instant newUpdatedAt, String newTitle);
 
+	boolean save(MessageItem message, SessionItem session, Instant updatedAt, String title, String requestId);
+
+	boolean hasAnswerOutcome(String userId, String sessionId, String requestId);
+
+	boolean cancelAnswer(String userId, String sessionId, String requestId);
+
 	// 세션의 MESSAGE를 모두 삭제하고 삭제한 개수를 돌려준다. 하나라도 남으면 예외
 	int deleteAll(String userId, String sessionId);
 

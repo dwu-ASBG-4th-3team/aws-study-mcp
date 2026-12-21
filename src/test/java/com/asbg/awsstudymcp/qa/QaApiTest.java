@@ -250,6 +250,7 @@ class QaApiTest {
 		assertThat(docs.get("paths").propertyNames()).containsExactlyInAnyOrder("/api/qa", "/api/qa/{qaId}",
 				"/api/qa/{qaId}/feedback", "/api/sessions", "/api/sessions/{sessionId}",
 				"/api/sessions/{sessionId}/messages", "/api/sessions/{sessionId}/records",
+				"/api/sessions/{sessionId}/messages/{requestId}/cancel",
 				"/api/analytics/summary", "/api/analytics/repeated-questions", "/api/search");
 		assertThat(docs.get("paths").get("/api/sessions/{sessionId}/messages").has("post")).isTrue();
 		assertThat(docs.get("paths").get("/api/sessions/{sessionId}/records").has("post")).isTrue();
