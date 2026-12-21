@@ -7,13 +7,14 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from botocore.exceptions import ClientError
 from botocore.session import Session
 from botocore.validate import validate_parameters
 from build_results import build
 from inspect_batch import inspect
+from pipeline import monitor
 from pipeline.core import (
     BUCKET,
     FUNCTION,
@@ -1143,6 +1144,313 @@ class PipelineTest(unittest.TestCase):
         self.scheduler.get_schedule.side_effect = existing
         with self.assertRaisesRegex(Failure, "012/schedule_mismatch"):
             self.call()
+
+    def daily_monitor(self, clock="04:00:00"):
+        self.time = parse("2026-12-19T19:00:00Z") + timedelta(
+            hours=int(clock[:2]) - 4, minutes=int(clock[3:5]), seconds=int(clock[6:])
+        )
+
+    def anomalies(self):
+        return [
+            x
+            for x in map(json.loads, self.logs.getvalue().splitlines())
+            if x["action"] == "operations_anomaly"
+        ]
+
+    def completed_monitor(self):
+        self.processing()
+        self.call("RESULT", 60)
+        self.daily_monitor()
+        daily_key = state_key("analytics-20261220")
+        state = dict(self.s3.obj(), batchId="analytics-20261220")
+        self.s3.files[daily_key] = (encode(state), "daily")
+        return daily_key
+
+    def test_monitor_kst_missing_boundary(self):
+        self.sweep(600)  # before the first scheduled day
+        for clock in ("00:00:00", "03:09:59"):
+            self.daily_monitor(clock)
+            self.sweep()
+        self.assertFalse(self.anomalies())
+        self.daily_monitor("03:10:00")
+        self.assertEqual(self.sweep(), 0)
+        self.assertEqual(self.anomalies()[0]["reason"], "batch_missing")
+        self.assertFalse(self.s3.writes)
+        self.scheduler.create_schedule.assert_not_called()
+
+    def test_monitor_read_errors_keep_original_failure(self):
+        self.daily_monitor()
+        get = self.s3.get_object
+        for status, code in [(403, "AccessDenied"), (503, "SlowDown")]:
+
+            def blocked(status=status, code=code, **kwargs):
+                if kwargs["Key"] == state_key("analytics-20261220"):
+                    raise error(status, code)
+                return get(**kwargs)
+
+            with patch.object(self.s3, "get_object", side_effect=blocked):
+                with self.assertRaises(Failure):
+                    self.sweep()
+                self.assertEqual(self.anomalies()[-1]["reason"], "state_unavailable")
+        self.assertNotIn("batch_missing", self.logs.getvalue())
+
+    def test_monitor_delay_only_warns(self):
+        key = self.completed_monitor()
+        state = dict(
+            self.s3.obj(key),
+            status="PROCESSING",
+            lease={"until": "2026-12-19T19:31:00Z"},
+        )
+        self.s3.files[key] = (encode(state), "active")
+        before = self.s3.files.copy()
+        self.daily_monitor("04:29:59")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.sweep(1)
+        self.assertEqual(self.anomalies()[-1]["reason"], "batch_delayed")
+        self.assertEqual(self.s3.files, before)
+
+    def test_monitor_normal_publish_read_only(self):
+        self.completed_monitor()
+        before = self.s3.files.copy()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertIn("operations_checked", self.logs.getvalue())
+        pages = len(self.s3.pages)
+        self.assertGreater(pages, 0)
+        self.sweep(120)
+        self.assertEqual(len(self.s3.pages), pages)
+        self.assertFalse(self.anomalies())
+        self.assertEqual(self.s3.files, before)
+
+    def test_monitor_zero_and_newer(self):
+        self.rows = []
+        self.s3.files[self.key] = (
+            encode(
+                dict(EXPECTED[EMPTY], userId=UID, snapshotAt="2025-01-01T00:00:00Z")
+            ),
+            "prior",
+        )
+        self.completed_monitor()
+        self.assertEqual(self.s3.obj(self.key)["totalQuestions"], 0)
+        self.sweep()
+        newer = dict(
+            self.s3.obj(self.key), snapshotAt=iso(self.time), analyzedAt=iso(self.time)
+        )
+        self.s3.files[self.key] = (encode(newer), "newer")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.assertEqual(self.s3.obj(self.key), newer)
+
+    def test_monitor_missing_stale_invalid_denied(self):
+        self.completed_monitor()
+        obj = self.s3.obj(self.key)
+        del self.s3.files[self.key]
+        self.sweep()
+        self.assertEqual(self.anomalies()[-1]["missing"], 1)
+        for field, changed in [
+            (
+                "stale",
+                dict(EXPECTED[EMPTY], userId=UID, snapshotAt="2025-01-01T00:00:00Z"),
+            ),
+            ("invalid", dict(obj, userId="wrong")),
+        ]:
+            self.s3.files[self.key] = (encode(changed), "changed")
+            self.sweep()
+            self.assertEqual(self.anomalies()[-1][field], 1)
+        self.s3.denied.add(self.key)
+        self.sweep()
+        self.assertEqual(self.anomalies()[-1]["unavailable"], 1)
+        self.assertNotIn(UID, json.dumps(self.anomalies()))
+
+    def test_monitor_partial_failure_excludes_failed(self):
+        self.s3.drop = lambda d: d.get("userId") == UID
+        key = self.completed_monitor()
+        self.assertEqual(self.s3.obj(key)["status"], "PARTIAL_FAILED")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+        self.assertIn("operations_checked", self.logs.getvalue())
+
+    def test_monitor_no_targets(self):
+        self.rows = []
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertFalse(self.s3.pages)
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_failed_terminal(self):
+        key = self.completed_monitor()
+        self.s3.files[key] = (encode(dict(self.s3.obj(key), status="FAILED")), "failed")
+        self.daily_monitor("05:00:00")
+        self.sweep()
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_incomplete_list_not_missing(self):
+        self.completed_monitor()
+        first = min(k for k in self.s3.files if k.startswith("results/users/"))
+        self.s3.files[first] = (b"{}", "invalid")
+        self.s3.pages.clear()
+        with patch("pipeline.monitor.MAX_PAGES", 1):
+            self.sweep()
+        report = self.anomalies()[-1]
+        self.assertEqual(len(self.s3.pages), 1)
+        self.assertEqual(report["reason"], "audit_incomplete")
+        self.assertEqual(report["sampled"], 1)
+        self.assertEqual(report["invalid"], 1)
+        self.assertEqual(report["unverified"], report["successfulTargets"] - 1)
+        self.assertGreater(report["unverified"], 0)
+        self.assertEqual(report["missing"], 0)
+        with patch.object(
+            self.s3, "list_objects_v2", side_effect=error(403, "AccessDenied")
+        ):
+            self.sweep()
+        self.assertEqual(self.anomalies()[-1]["reason"], "audit_unavailable")
+
+    def test_monitor_validate(self):
+        self.rt.publish = False
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.sweep()
+        self.assertFalse(self.s3.pages)
+        self.assertFalse(self.anomalies())
+
+    def test_monitor_inconsistent_roster(self):
+        key = self.completed_monitor()
+        self.s3.files[key] = (encode(dict(self.s3.obj(key), users={})), "broken")
+        self.sweep()
+        self.assertEqual(self.anomalies()[0]["reason"], "publication_mismatch")
+
+    def test_monitor_failure_does_not_block_repair(self):
+        self.call()
+        with patch("pipeline.monitor.observe", side_effect=RuntimeError("sensitive")):
+            self.assertEqual(self.sweep(241), 1)
+        self.assertEqual(self.anomalies()[0]["reason"], "monitor_error")
+        self.assertNotIn("sensitive", self.logs.getvalue())
+
+    def test_monitor_budget(self):
+        self.completed_monitor()
+        self.context.get_remaining_time_in_millis.return_value = 30000
+        self.assertEqual(self.sweep(), 0)
+        self.assertEqual(self.anomalies()[-1]["reason"], "audit_incomplete")
+
+    def test_completed_repair_defers_hourly_object_reads(self):
+        self.completed_monitor()
+        previous = dict(
+            self.s3.obj(),
+            status="PROCESSING",
+            lastProgressAt=iso(self.time - timedelta(minutes=5)),
+            completedAt=None,
+        )
+        self.s3.files[KEY] = (encode(previous), "unfinished")
+        self.s3.pages.clear()
+        self.assertEqual(self.sweep(), 1)
+        self.assertEqual(self.s3.obj()["schedule"]["target"], "RESULT")
+        self.assertFalse(self.s3.pages)
+        self.assertIn("audit_deferred", self.logs.getvalue())
+        self.assertNotIn("operations_checked", self.logs.getvalue())
+        self.assertFalse(self.anomalies())
+
+    def assert_audit(self, found, issue=None):
+        names = [f"u{i}" for i in range(5)]
+        s3 = Mock()
+        pages = []
+        for i in range(4):
+            ids = names if found == 5 else names[i : i + 1] if i < found else []
+            pages.append(
+                {
+                    "KeyCount": len(ids),
+                    "IsTruncated": found != 5,
+                    "NextContinuationToken": str(i + 1),
+                    "Contents": [
+                        {"Key": f"results/users/{uid}/latest.json"} for uid in ids
+                    ],
+                }
+            )
+        s3.list_objects_v2.side_effect = pages
+
+        def get(client, key):
+            uid = key.split("/")[2]
+            obj = dict(EXPECTED[EMPTY], userId=uid)
+            if uid == "u0":
+                if issue == "missing":
+                    return None, None
+                if issue == "invalid":
+                    return {}, "etag"
+                if issue == "stale":
+                    obj["snapshotAt"] = "2020-01-01T00:00:00Z"
+                if issue == "unavailable":
+                    raise error(403, "AccessDenied")
+            return obj, "etag"
+
+        with patch("pipeline.monitor.read", side_effect=get) as read:
+            monitor.audit(
+                s3,
+                self.context,
+                BATCH,
+                set(map(monitor.digest, names)),
+                monitor.stamp(EXPECTED[EMPTY]["snapshotAt"]),
+                0,
+            )
+        self.assertEqual(s3.list_objects_v2.call_count, 1 if found == 5 else 4)
+        self.assertEqual(read.call_count, found)
+        report = json.loads(self.logs.getvalue().splitlines()[-1])
+        self.assertEqual(report["batchId"], BATCH)
+        self.assertEqual(report["sampled"], found)
+        self.assertEqual(report["successfulTargets"], 5)
+        self.assertEqual(report["unverified"], 5 - found)
+        for field in ("missing", "stale", "invalid", "unavailable"):
+            self.assertEqual(report[field], int(field == issue))
+        self.assertEqual(
+            report["reason"], "publication_audit" if found == 5 else "audit_incomplete"
+        )
+        self.assertEqual(report["action"] == "operations_anomaly", bool(issue))
+        if not issue:
+            self.assertEqual(
+                report["action"],
+                "operations_checked" if found == 5 else "audit_incomplete",
+            )
+
+    def test_publication_filter_coverage(self):
+        self.assert_audit(0)
+        for found in (4, 5):
+            for issue in (None, "missing", "stale", "invalid", "unavailable"):
+                with self.subTest(found=found, issue=issue):
+                    self.assert_audit(found, issue)
+
+    def test_repair_error_defers_then_resumes(self):
+        self.completed_monitor()
+        self.s3.pages.clear()
+        self.s3.denied.add(LOCK)
+        with self.assertRaises(Failure) as caught:
+            self.sweep()
+        self.assertEqual(caught.exception.code, "ANALYTICS_011")
+        self.assertFalse(self.s3.pages)
+        reports = [json.loads(line) for line in self.logs.getvalue().splitlines()]
+        self.assertEqual(
+            [r["reason"] for r in reports if r["action"] == "audit_deferred"],
+            ["recovery_priority"],
+        )
+        self.assertFalse(self.anomalies())
+        self.s3.denied.clear()
+        self.assertEqual(self.sweep(3600), 0)
+        self.assertIn("operations_checked", self.logs.getvalue())
+
+    def test_monitor_rotation(self):
+        self.completed_monitor()
+        with (
+            patch("pipeline.monitor.MAX_USERS", 1),
+            patch.object(self.s3, "get_object", wraps=self.s3.get_object) as get,
+        ):
+            self.sweep()
+            self.sweep(3600)
+            keys = [
+                call.kwargs["Key"]
+                for call in get.call_args_list
+                if call.kwargs["Key"].startswith("results/")
+            ]
+            self.assertEqual(len(set(keys)), 2)
+            self.assertFalse(self.anomalies())
 
     def test_missing_check_grace_and_repair(self):
         self.call()
