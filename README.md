@@ -164,6 +164,16 @@ try {
 
 `operation=countTokens`의 `countedInputTokens`는 생성 전 검사한 입력 토큰 수다. 생성 호출의 토큰 사용량은 `operation=generateContent`에서 집계한다. 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 배포 환경의 저장·인덱싱, CloudWatch 로그 수집과 비용 측정이 남아 있다.
 
+### 실제 답변·요약 품질 판정
+
+| 시나리오 | 성공 기준 |
+| --- | --- |
+| 인덱싱한 QA를 참고하는 답변 | `RagLiveIntegrationTest`에서 지정한 QA ID가 입력 문맥에 포함되고 답변과 출처가 유효한지 확인한다. 답변을 읽고 질문의 핵심에 답했는지와 인용한 QA가 해당 설명을 뒷받침하는지 확인한다. |
+| 연속 대화와 잘못된 참고 기록 | 먼저 S3와 EBS를 비교하고, 이어서 “그럼 두 서비스의 스토리지 유형은 각각 뭐야?”라고 묻는다. S3는 객체, EBS는 블록 스토리지로 각각 설명하고, 반대 내용을 적은 미검증 QA는 인용하지 않아야 한다. |
+| 복수 주제 요약과 자동 분류 | S3·EBS 비교와 IAM 역할의 임시 자격 증명을 포함한 대화를 요약한다. 저장소 비교는 `TECH`, IAM 역할은 `SECURITY`로 각각 분류하고, 대표 태그가 각 기록의 태그 목록에 포함되는지 확인한다. |
+
+`GeminiStudyQualitySmokeTest`는 모의 검색·저장 데이터로 실제 Gemini의 연속 답변과 요약을 확인한다. 테스트 실행 시 모델 ID와 각 시나리오의 통과 여부를 함께 기록한다.
+
 ### 배포 로그 확인 항목
 
 CloudWatch에서 아래 필드를 기준으로 답변 생성과 저장용 요약의 로그를 확인한다.
