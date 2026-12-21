@@ -164,6 +164,20 @@ try {
 
 `operation=countTokens`의 `countedInputTokens`는 생성 전 검사한 입력 토큰 수다. 생성 호출의 토큰 사용량은 `operation=generateContent`에서 집계한다. 호출 로그에서 `operation=generateContent`의 HTTP 상태, 시도 횟수, 지연 시간, 입력·출력·추론 토큰을 확인할 수 있다. 답변 생성과 대화 요약 단계에서 Gemini 호출이 실패하면 단계 로그의 `errorCode`에 `AI_INPUT_TOO_LARGE`, `AI_RATE_LIMITED`, `AI_GENERATION_FAILED` 중 해당 코드가 기록된다. 개발 환경에서 검색부터 Gemini 답변 생성까지의 흐름, 배포 환경의 저장·인덱싱, CloudWatch 로그 수집과 비용 측정이 남아 있다.
 
+### 배포 로그 확인 항목
+
+CloudWatch에서 아래 필드를 기준으로 답변 생성과 저장용 요약의 로그를 확인한다.
+
+| 확인 항목 | 필드 |
+| --- | --- |
+| 검색·답변 생성·요약 시간 | `stage`가 `semantic_search`, `answer_generation`, `dialogue_summary`인 이벤트의 `durationMs` |
+| 단계 실패 원인 | `success=false`인 단계 이벤트의 `errorCode` |
+| 생성 전 토큰 검사 | `operation=countTokens`의 `countedInputTokens` |
+| 생성 토큰 사용량 | `operation=generateContent`의 `inputTokens`, `outputTokens`, `thinkingTokens`, `totalTokens` |
+| Gemini HTTP 결과와 재시도 | 호출 이벤트의 `httpStatus`, `attempt`, `durationMs` |
+
+로컬 모의 응답 테스트에서 오류 코드, 토큰 수, 지연 시간 로그를 확인했다. 배포 환경에서 로그 수집 여부와 실제 호출 지표를 확인한다.
+
 ### 저장 연동 검증
 
 DynamoDB Local에서 MCP QA 자동 저장의 동일 키 재시도, REST-015 복수 QA 저장과 저장 위치 갱신, 저장 위치가 충돌했을 때 부분 저장 방지를 검증한다.
