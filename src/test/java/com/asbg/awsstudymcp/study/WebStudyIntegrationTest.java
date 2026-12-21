@@ -206,14 +206,12 @@ class WebStudyIntegrationTest {
 			mvc.perform(post("/api/sessions/{sessionId}/messages/{requestId}/cancel", sessionId, requestId))
 				.andExpect(status().isOk());
 		}
-		when(generation.generate(anyString(), anyString())).thenReturn("""
-			{"answer":"객체 스토리지예요.","sources":[]}
-			""");
 		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 					{"question":"S3가 뭐야?","requestId":"%s"}
 					""".formatted(requestId))).andExpect(status().isConflict());
+		org.mockito.Mockito.verifyNoInteractions(generation);
 		assertTrue(messages.findRecent(userId, sessionId).isEmpty());
 	}
 

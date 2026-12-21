@@ -28,6 +28,9 @@ public class WebStudyService {
 		var recent = messages.findRecent(authenticatedUserId, sessionId).stream()
 			.map(message -> new RagAnswerService.ConversationTurn(message.getQuestion(), message.getAnswer()))
 			.toList();
+		if (requestId != null) {
+			messages.requirePendingAnswer(authenticatedUserId, sessionId, requestId);
+		}
 		var answer = rag.generate(authenticatedUserId, normalizedQuestion, recent);
 		if (Thread.currentThread().isInterrupted()) {
 			throw new ApiException(CommonErrorCode.CONFLICT, "답변 요청이 중단되었습니다.");

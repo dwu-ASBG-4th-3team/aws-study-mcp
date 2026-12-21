@@ -64,6 +64,12 @@ public class MessageService {
 		return save(userId, sessionId, question, answer, referenceQaIds, null);
 	}
 
+	public void requirePendingAnswer(String userId, String sessionId, String requestId) {
+		if (messages.hasAnswerOutcome(userId, sessionId, requestId)) {
+			throw new ApiException(CommonErrorCode.CONFLICT, "이미 중지됐거나 저장된 답변 요청입니다.");
+		}
+	}
+
 	public void cancelAnswer(String userId, String sessionId, String requestId) {
 		requireSession(userId, sessionId);
 		if (!messages.cancelAnswer(userId, sessionId, requestId)) {

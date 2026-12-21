@@ -131,6 +131,12 @@ public class DynamoDbMessageRepository implements MessageRepository {
 	}
 
 	@Override
+	public boolean hasAnswerOutcome(String userId, String sessionId, String requestId) {
+		return client.getItem(r -> r.tableName(table.tableName()).consistentRead(true)
+				.key(primaryKey(Keys.userPk(userId), Keys.webAnswerSk(sessionId, requestId)))).hasItem();
+	}
+
+	@Override
 	public boolean cancelAnswer(String userId, String sessionId, String requestId) {
 		Put marker = answerMarker(userId, sessionId, requestId, true);
 		try {

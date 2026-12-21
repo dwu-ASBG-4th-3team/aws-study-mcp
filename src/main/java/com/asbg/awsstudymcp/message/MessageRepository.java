@@ -20,6 +20,8 @@ public interface MessageRepository {
 
 	boolean save(MessageItem message, SessionItem session, Instant updatedAt, String title, String requestId);
 
+	boolean hasAnswerOutcome(String userId, String sessionId, String requestId);
+
 	boolean cancelAnswer(String userId, String sessionId, String requestId);
 
 	// 세션의 MESSAGE를 모두 삭제하고 삭제한 개수를 돌려준다. 하나라도 남으면 예외
