@@ -34,10 +34,11 @@ Python 3.13 x86_64를 사용한다. A1 표준 라이브러리와 zoneinfo, datet
 
 |함수|배포물|CodeSha256|
 |---|---|---|
-|Start·Result 및 Check 롤백용|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
-|Check|`build/analytics/monitoring-20261221/analytics-lambda.zip`|`2msPDZzeDPWtRBPOMx3SBk2GXimCgIR+mjmYgEfTlnU=`|
+|Start·Result|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
+|Check 최초 감시 버전(롤백용)|`build/analytics/monitoring-20261221/analytics-lambda.zip`|`2msPDZzeDPWtRBPOMx3SBk2GXimCgIR+mjmYgEfTlnU=`|
+|Check 최종|`build/analytics/monitoring-final-20261221/analytics-lambda.zip`|`OVjMzD0U8ihQCdykmQI22IbC7DXeOWpkRsCBxZbddro=`|
 
-두 ZIP은 `pipeline/recovery.py`와 `pipeline/monitor.py`만 다르다. 재현 시 기존 ZIP을 보존하기 위해 별도 출력 경로를 사용한다.
+2026-12-21 14:57:45 KST에 `clfqa-dev-analytics-check`만 다시 배포했다. 세 함수 모두 Active / Successful이며 설정과 IAM 역할을 유지했다. 최종 ZIP의 실행 소스 13개가 작업본과 일치했고 최초 감시 버전과 비교해 `pipeline/recovery.py`와 `pipeline/monitor.py`만 달라졌다. 기존 ZIP과 롤백용 ZIP은 보존했다. 추가 AWS 리소스 없이 기존 2분 복구 예약을 재사용했다.
 루트는 pipeline/, extract.sql, build_results.py 및 SDK 의존성이다. 테스트와 사용자 fixture는 제외한다.
 저장소 루트 PowerShell에서 다음과 같이 재현한다. build/a3-deps는 비어 있는 디렉터리에서 준비한다.
 
@@ -252,6 +253,12 @@ Start의 Export 요청, S3 배치 상태 저장, 일회성 예약으로 연결�
 - 신규 CONCEPTS QA의 실제 primaryTag는 `amazon s3`였다. 기존 질문과 같은 세션임을 확인했으나 특정 메시지 ID와의 직접 연결은 확인하지 못했다. SESSION·MSG 자체는 두 날짜 모두 활성 QA 집계에서 제외됐다.
 - 21일 SECURITY의 평가 수가 3건 미만이어서 점수는 null이다. 취약 개념 iam은 유지되고 미평가 질문 1건만 WEAK_TOPIC으로 추천됐다.
 
+### 12월 21일 마지막 QA 삭제 직후 (Postman)
+
+QA 1·3·4·5의 DELETE는 모두 HTTP 200, deleted=true였고 개별 GET은 모두 HTTP 404, QA_001이었다. GET /api/qa는 HTTP 200, items=[], nextCursor=null로 활성 QA 0건을 확인했다.
+
+일 단위 스냅샷 정책에 따라 두 분석 API의 analyzedAt은 `2026-12-20T18:06:35.979Z`로 유지됐다. REST-006은 HTTP 200(80ms), totalQuestions=4, recentQuestions=4였다. REST-007은 HTTP 200(76ms), taggedQuestionCount=4, totalRepeatCount=2, repeatRate=50.00이었다.
+
 ### 12월 22일 예정
 
 마지막 QA 삭제가 PITR에 반영된 뒤 03시 정기 배치에서 기존 결과 보유 사용자가 다시 선택되는지 확인한다. 최신 snapshotAt, 정상 0건 JSON, 기본 도메인 4개, 빈 추천·반복 목록을 대조한다. REST-006·007의 analysisAvailable=true, 요약 totalQuestions=0, 반복 집계 0과 repeatRate=null을 확인한다. 04시 표본 검사에서 정상 빈 결과에 오탐이 없는지도 확인한다. 기존 상태와 결과를 직접 삭제하거나 같은 날짜에 Start를 재호출하지 않는다.
@@ -288,11 +295,47 @@ processedUserCount는 검증 성공, 신규 저장, 기존 최신본 유지의 �
 {"batchId":"analytics-20261221","action":"operations_checked","reason":"publication_audit","sampled":7,"successfulTargets":7,"missing":0,"stale":0,"invalid":0,"unavailable":0}
 ```
 
-운영 이상 경보는 13:44:52, 호출 부족 경보는 13:47:05에 INSUFFICIENT_DATA에서 OK로 전환되고 SNS 작업도 각각 성공했다. 공용 주제에서 두 전환 시각에 해당하는 분 단위 지표 합계는 게시 2건, 전달 성공 4건, 실패 0건이었다. 이메일 구독 2개가 승인됐으며 실제 수신함 도착 여부는 별도 확인 대상이다.
+운영 이상 경보는 13:44:52, 호출 부족 경보는 13:47:05에 INSUFFICIENT_DATA에서 OK로 전환되고 SNS 작업도 각각 성공했다. 공용 주제에서 두 전환 시각에 해당하는 분 단위 지표 합계는 게시 2건, 전달 성공 4건, 실패 0건이었다. 구독 2개가 승인됐고 Gmail에서 `clfqa-dev-analytics-operations-anomaly`와 `clfqa-dev-analytics-check-low-invocations`의 OK 전환 이메일을 각각 확인했다.
+
+**최종 배포 후 검증 (2026-12-21 15:01:56 KST 기준)**
+
+14:58:27과 15:00:26 자연 호출 모두 정상 종료했다. Errors, Throttles, Timeout, monitor_error, operations_anomaly 및 불필요한 복구 예약은 각 0건이었다. 배치 COMPLETED, Glue Lock·Lease 해제 상태가 유지됐고 운영 결과 7개와 fixture 3개는 배포 후 수정되지 않았다. 지표 필터 7개와 경보 8개를 유지했고 경보는 모두 OK, 작업 활성 상태였다. 이 구간의 SNS 신규 게시 및 전달 실패 지표에는 데이터 포인트가 없었다.
+
+15:00:26 정시 검사에서 다음 집계를 확인했다.
+
+```json
+{"batchId":"analytics-20261221","action":"operations_checked","reason":"publication_audit","sampled":7,"successfulTargets":7,"missing":0,"stale":0,"invalid":0,"unavailable":0,"unverified":0}
+```
+
+Duration 529.39ms, Billed Duration 530ms, 최대 메모리 90/256MB였다. 최초 배포본의 14시 검사보다 21.30ms 길었으나 각 1회 측정으로 성능 차이를 일반화할 수 없다.
 
 **검증 범위** — AWS에서는 정상 호출과 게시 결과 검사를 확인했다. 배치 미생성·지연, 결과 누락·미갱신·손상, S3 오류, 부분 실패 시 기존 결과 보호, Lease 만료 복구, 중복 실행 및 오래된 snapshotAt 덮어쓰기 방지는 로컬 Mock으로 검증했다. 공용 환경 보호를 위해 장애를 강제 재현하지 않았다. 장애에 따른 실제 ALARM 전환, 대규모 사용자 부하 및 웹 통합은 미검증이다.
 
 #### 판정 기준
+
+**CodeRabbit 리뷰 반영 (12월 21일 최종 Check 배포본)**
+
+복구를 수행했거나 복구 오류가 있는 정시 호출은 `audit_deferred`를 기록하고 추가 S3 표본 조회를 생략한다. 다음 정시 구간에 정상 점검을 재개하며 별도 예약은 만들지 않는다. 일반 점검과 표본 검사는 여전히 같은 Lambda에서 실행된다.
+
+최대 25명 중 목록 4페이지 상한에 도달해도 이미 찾은 객체는 남은 시간 내 검사한다. 목록 뒤쪽이라 확인하지 못했거나 객체 조회 시간 부족으로 남은 대상은 `unverified`로 집계하고 `sampled`와 `missing`에서 제외한다. 아래 분기는 표본 집계까지 진행한 경우에 적용한다. AWS에서 정상 완료를 확인했고 미확인·혼합 이상과 검사 연기는 로컬 Mock으로 검증했다.
+
+| 집계 결과 | action | 기존 운영 이상 필터 |
+|---|---|---|
+| missing, stale, invalid, unavailable 중 하나 이상 발생 (미확인 동반 포함) | operations_anomaly | 일치 |
+| 미확인만 존재 (전원 미확인 포함) | audit_incomplete | 불일치, 검사 미완료 |
+| 이상과 미확인 모두 없음 | operations_checked | 불일치, 검사 완료 |
+
+필터 `{ $.action = "operations_anomaly" }`는 action만 본다. 미확인이 있으면 reason은 혼합 이상에서도 `audit_incomplete`이며 나머지 집계의 reason은 `publication_audit`이다. 목록 조회 전 잔여 시간 35초 미만, 목록 형식 오류, 4 MiB 초과 객체로 집계 전 중단하면 기존대로 action은 `operations_anomaly`, reason은 `audit_incomplete`다.
+
+미완료 전용 경보는 없다. Check 로그 그룹에서 CloudWatch Logs Insights로 여러 정시 구간을 비교한다.
+
+```text
+fields @timestamp, batchId, action, reason, sampled, successfulTargets, unverified, missing, stale, invalid, unavailable
+| filter action in ["audit_incomplete", "audit_deferred"] or reason = "audit_incomplete"
+| sort @timestamp desc
+```
+
+반복 시 목록 범위와 REPORT 실행 시간을 확인한다. 같은 Lambda의 제한 시간을 공유하므로 느린 S3 응답으로 시간 초과가 가능하다. 복구 우선 연기나 목록 상한이 반복되면 일부 대상은 계속 미확인 상태로 남을 수 있다. 다음 정시에는 해당 시간대 표본으로 재개하며 이전 표본의 재검사는 보장하지 않는다.
 
 Check의 `ANALYTICS_BATCH_RECOVERY_CHECK`가 기존 복구 순회를 마친 뒤 `pipeline/monitor.py`를 호출한다. Start의 전날 점검이나 일반 후속 Check에서는 실행하지 않는다. 복구 시 읽은 당일 상태를 사용하므로 같은 순회에서 상태가 바뀌면 다음 점검에서 반영된다. 경고는 실행권, 재시도, 종료 상태, 게시 모드에 영향을 주지 않는다. 기존 복구 오류도 그대로 전달한다.
 
@@ -333,4 +376,4 @@ Check 로그 그룹 `/aws/lambda/clfqa-dev-analytics-check`의 필터 `clfqa-dev
 - 서울 리전 일반 요금 기준 지표 1개 월 $0.30과 표준 경보 2개 각 $0.10으로 월 약 $0.50으로 추정한다. 실제 청구액은 확인하지 않았다. 무료 사용량·세금 제외. 기존 예약 외 추가 정기 호출은 없다. 30일, 매시간 1회씩 20개 구간 모두 실행 시 최대 LIST 2,400회와 GET 15,000회로 계산한다. 재시도, 중복 호출, S3 요청, 로그 수집, Lambda 추가 실행 시간 및 SNS 전달 비용은 별도다. [공식 요금](https://aws.amazon.com/cloudwatch/pricing/)
 - 배포 전 기존 Check ZIP·CodeSha256·설정을 보존한다. 별도 출력 경로에서 공통 패키지를 빌드하여 monitor.py와 세 Handler를 검증한다. 정기 처리 시간대를 피해 Check만 교체해도 된다. 기존 Start의 전날 점검과 Result에는 변경이 필요 없다. 새 패키지에는 recovery.py와 monitor.py를 함께 포함한다.
 - 필터와 경보를 적용하고 자연 발생한 복구 호출, 정상 표본 로그, 잔여 실행 시간, Errors 및 경보 상태를 확인한다. 다음 정기 실행에서 배치와 결과를 대조한다. 강제 실패·수동 호출은 필요 없다.
-- 문제 발생 시 신규 경보 작업을 중지하고 기존 Check 배포본으로 복원한 뒤 신규 경보 2개와 필터 1개만 제거한다. 기존 경보·SNS·예약·상태·잠금·사용자 객체는 유지한다. 코드 복원만으로 경보 설정이 제거되지는 않는다.
+- 최종 수정분만 되돌릴 때는 Check에 최초 감시 버전 ZIP을 복원하고 해시와 자연 호출을 확인한다. 기존 경보와 필터를 유지한다. 감시 기능 전체를 철회할 때만 별도로 신규 경보 2개와 필터 1개 제거를 검토한다.
