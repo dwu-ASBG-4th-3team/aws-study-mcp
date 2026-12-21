@@ -165,7 +165,7 @@ class Reprocessor {
 
 	// 횟수를 먼저 올려 상한을 지킨다. 발행이 실패하면 그 횟수는 쓴 것으로 치고 다음 실행에 맡긴다.
 	private boolean send(QaSnapshot qa, Op op, Instant now) {
-		if (!store.claimRetry(qa, MAX_ATTEMPTS)) {
+		if (!store.claimRetry(qa, currentModel, MAX_ATTEMPTS)) {
 			return false;
 		}
 		try {

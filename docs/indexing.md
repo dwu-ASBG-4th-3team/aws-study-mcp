@@ -75,7 +75,7 @@ flowchart LR
 6. `embeddingStatus=COMPLETED`, `embeddingModel`, `indexedAt`, `indexedVersion = :v` 기록, `embeddingError`·`embeddingAttempts` 삭제. 조건은 `attribute_exists(PK) AND version = :v`
    - 조건이 실패하면 1로 돌아가 다시 처리합니다 (아래 "version 충돌").
 
-**version 충돌**: 처리 중 QA가 수정·평가되면 조건이 실패합니다. 이건 오류가 아니므로 메시지를 실패로 반환하지 않고 **같은 실행 안에서** 1부터 다시 처리합니다(최대 3회). 그래서 평가 때문에 SQS 수신 횟수가 늘어 DLQ로 가는 일이 없습니다. 3회 모두 충돌할 때만 실패로 반환합니다. 다시 처리할 때 `question`이 처음과 같으면 3단계 임베딩을 다시 호출하지 않고 앞서 만든 벡터를 재사용해 Lambda 제한시간(30초) 안에 끝냅니다. 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 5단계에서 그 작업이 스스로 최신 내용으로 다시 씁니다. 이때 다른 작업이 최신 버전을 이미 `COMPLETED`로 끝냈더라도 2단계에서 종료하지 않습니다. 완료 표시만 보고 끝내면 방금 덮어쓴 이전 벡터가 남기 때문입니다. 완료 상태는 `PROCESSING`으로 되돌리지 않고 벡터만 다시 쓴 뒤 `COMPLETED`를 다시 기록합니다.
+**version 충돌**: 처리 중 QA가 수정·평가되면 조건이 실패합니다. 이건 오류가 아니므로 메시지를 실패로 반환하지 않고 **같은 실행 안에서** 1부터 다시 처리합니다(최대 3회). 그래서 평가 때문에 SQS 수신 횟수가 늘어 DLQ로 가는 일이 없습니다. 3회 모두 충돌할 때만 실패로 반환합니다. 다시 처리할 때 `question`이 처음과 같으면 3단계 임베딩을 다시 호출하지 않고 앞서 만든 벡터를 재사용해 Lambda 제한시간(30초) 안에 끝냅니다. 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 5단계에서 그 작업이 스스로 최신 내용으로 다시 씁니다. 이때 다른 작업이 최신 버전을 이미 `COMPLETED`로 끝냈더라도 2단계에서 종료하지 않습니다. 완료 표시만 보고 끝내면 방금 덮어쓴 이전 벡터가 남기 때문입니다. 완료 상태는 `PROCESSING`으로 되돌리지 않고 벡터만 다시 쓴 뒤 `COMPLETED`를 다시 기록합니다. 이 다시 쓰기(필요하면 새 임베딩 포함)가 실패하면 상태를 `PENDING`으로 바꾼 뒤 실패로 반환합니다. 그래야 재전달된 메시지와 6-3 재처리가 완료 표시에 막히지 않고 다시 씁니다.
 
 **현재 완료 판단**: `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료가 아닙니다.
 
@@ -141,7 +141,7 @@ S3 Vectors에는 메타데이터만 바꾸는 API가 없어서 기존 벡터 값
 | 메타데이터 반영 누락 | `COMPLETED`이지만 `indexedVersion != version`이고 `updatedAt`이 10분 이상 지남 (평가 후 `UPDATE_META` 발행 실패 등) | `UPDATE_META` (같은 모델 벡터를 재사용해 임베딩 호출을 아낌) |
 | 모델 불일치 | `COMPLETED`이지만 `embeddingModel != 현재 모델` (모델 전환 백필에서 빠진 QA). `updatedAt` 조건 없음 | `UPSERT` |
 
-- 재처리할 때마다 `embeddingAttempts`를 1 올립니다. 재처리 Lambda가 겹쳐 돌아도 상한을 넘지 않도록 조건(`version = :v AND (attribute_not_exists(embeddingAttempts) OR embeddingAttempts < 5)`)을 걸고 올린 뒤 발행합니다. 5가 되면(`embeddingAttempts >= 5`) 자동 재처리를 멈추고 알람(CloudWatch) 대상으로 둡니다.
+- 재처리할 때마다 `embeddingAttempts`를 1 올립니다. 재처리 Lambda가 겹쳐 돌아도 상한을 넘지 않도록 조건(`version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = 현재 모델) AND (attribute_not_exists(embeddingAttempts) OR embeddingAttempts < 5)`)을 걸고 올린 뒤 발행합니다. 인덱싱 완료는 `version`을 올리지 않으므로, 대상을 읽은 뒤 인덱싱이 끝난 항목은 완료 조건으로 걸러 횟수를 다시 올리지 않습니다(완료가 지운 횟수가 다시 쌓여 다음 모델 전환이 상한에 막히는 일 방지). 5가 되면(`embeddingAttempts >= 5`) 자동 재처리를 멈추고 알람(CloudWatch) 대상으로 둡니다.
 - 인덱싱이 `COMPLETED`로 끝나면 `embeddingAttempts`를 지웁니다. 그래서 이전 작업의 횟수가 다음 모델 전환·재처리에 쌓이지 않습니다.
 - 대상 찾기: GSI2를 없앴으므로 처음에는 `Scan` + 필터로 찾습니다(G1 데이터 규모에서는 비용 무시 가능). ⚠️ 데이터가 늘면 미완료 QA에만 값을 넣는 sparse GSI로 바꿉니다.
 - DLQ 메시지: 원인을 고친 뒤 SQS 콘솔의 "DLQ 재드라이브"로 원래 큐에 되돌립니다. 6-3 재처리가 어차피 다시 발행하므로 급하지 않습니다.
