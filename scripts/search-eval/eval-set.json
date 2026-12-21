@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "description": "CLF 도메인별 의미 검색 평가셋. items는 테스트 계정에 저장할 QA와, 원래 질문을 다른 표현으로 바꾼 검색어(query)다. negatives는 저장한 QA와 관계없는 검색어로, 최소 유사도 기준을 정하는 데 쓴다.",
+  "items": [
+    {
+      "id": "c1",
+      "domain": "CONCEPTS",
+      "question": "클라우드 컴퓨팅의 6가지 장점은 뭐야?",
+      "answer": "고정 비용을 변동 비용으로 전환, 규모의 경제로 비용 절감, 용량 추정 불필요, 속도와 민첩성 향상, 데이터센터 운영·유지 비용 절감, 몇 분 만에 전 세계에 배포할 수 있다는 점이다.",
+      "query": "온프레미스 대신 클라우드를 쓰면 얻는 이점"
+    },
+    {
+      "id": "c2",
+      "domain": "CONCEPTS",
+      "question": "AWS 리전과 가용 영역(AZ)의 차이는?",
+      "answer": "리전은 지리적으로 분리된 지역이고, 각 리전은 물리적으로 분리된 여러 가용 영역으로 구성된다. 가용 영역은 독립된 전원·네트워크를 가진 하나 이상의 데이터센터다.",
+      "query": "글로벌 인프라에서 지역 단위와 그 안의 데이터센터 묶음은 어떻게 구분돼?"
+    },
+    {
+      "id": "c3",
+      "domain": "CONCEPTS",
+      "question": "Well-Architected 프레임워크의 6가지 원칙은?",
+      "answer": "운영 우수성, 보안, 안정성, 성능 효율성, 비용 최적화, 지속 가능성의 6개 기둥으로 아키텍처를 점검한다.",
+      "query": "아키텍처 모범 사례를 평가하는 여섯 개 기둥"
+    },
+    {
+      "id": "c4",
+      "domain": "CONCEPTS",
+      "question": "IaaS, PaaS, SaaS는 어떻게 달라?",
+      "answer": "IaaS는 서버·네트워크 같은 인프라를 빌려 OS부터 직접 관리하고, PaaS는 플랫폼까지 제공돼 애플리케이션만 관리하며, SaaS는 완성된 소프트웨어를 그대로 사용한다.",
+      "query": "클라우드 서비스 모델별로 사용자가 직접 관리해야 하는 범위"
+    },
+    {
+      "id": "c5",
+      "domain": "CONCEPTS",
+      "question": "퍼블릭, 프라이빗, 하이브리드 클라우드 배포 모델의 차이는?",
+      "answer": "퍼블릭은 모든 것을 클라우드에서 운영하고, 프라이빗(온프레미스)은 자체 데이터센터에서 운영하며, 하이브리드는 온프레미스와 클라우드를 연결해 함께 쓴다.",
+      "query": "기존 데이터센터와 클라우드를 섞어서 쓰는 방식은 뭐라고 해?"
+    },
+    {
+      "id": "s1",
+      "domain": "SECURITY",
+      "question": "AWS 공동 책임 모델이 뭐야?",
+      "answer": "AWS는 클라우드 자체의 보안(하드웨어, 글로벌 인프라, 관리형 서비스 기반)을 책임지고, 고객은 클라우드 안의 보안(데이터, IAM, OS 패치, 보안 그룹 설정 등)을 책임진다.",
+      "query": "AWS와 고객이 보안을 각각 어디까지 맡는지"
+    },
+    {
+      "id": "s2",
+      "domain": "SECURITY",
+      "question": "IAM 역할과 IAM 사용자의 차이는?",
+      "answer": "IAM 사용자는 사람이나 앱에 장기 자격 증명(비밀번호, 액세스 키)을 주고, IAM 역할은 EC2·Lambda 같은 서비스나 다른 계정이 맡아 임시 자격 증명을 받는다.",
+      "query": "EC2에 액세스 키를 넣지 않고 임시 권한을 주는 방법"
+    },
+    {
+      "id": "s3",
+      "domain": "SECURITY",
+      "question": "보안 그룹과 네트워크 ACL의 차이는?",
+      "answer": "보안 그룹은 인스턴스 단위의 상태 저장 방화벽으로 허용 규칙만 있고, 네트워크 ACL은 서브넷 단위의 상태 비저장 방화벽으로 허용과 거부 규칙을 모두 쓴다.",
+      "query": "인스턴스 단위 방화벽과 서브넷 단위 방화벽 비교"
+    },
+    {
+      "id": "s4",
+      "domain": "SECURITY",
+      "question": "AWS Shield와 AWS WAF는 어떻게 달라?",
+      "answer": "Shield는 DDoS 공격을 막는 서비스로 Standard는 기본 제공, Advanced는 유료다. WAF는 SQL 인젝션, XSS 같은 웹 공격을 규칙으로 걸러내는 웹 애플리케이션 방화벽이다.",
+      "query": "디도스 방어 서비스와 SQL 인젝션 차단 서비스"
+    },
+    {
+      "id": "s5",
+      "domain": "SECURITY",
+      "question": "AWS KMS는 어떤 서비스야?",
+      "answer": "KMS는 데이터 암호화에 쓰는 키를 만들고 관리하는 서비스로, S3·EBS·RDS 등의 저장 데이터 암호화와 연동되고 키 사용 기록이 CloudTrail에 남는다.",
+      "query": "저장 데이터 암호화 키를 만들고 관리하는 서비스"
+    },
+    {
+      "id": "t1",
+      "domain": "TECH",
+      "question": "S3, EBS, EFS의 차이는?",
+      "answer": "S3는 객체 스토리지로 인터넷에서 접근하고, EBS는 EC2 하나에 붙는 블록 스토리지이며, EFS는 여러 EC2가 동시에 마운트하는 관리형 파일 스토리지다.",
+      "query": "객체, 블록, 파일 스토리지 서비스 비교"
+    },
+    {
+      "id": "t2",
+      "domain": "TECH",
+      "question": "S3 스토리지 클래스에는 어떤 것들이 있어?",
+      "answer": "자주 쓰는 데이터는 S3 Standard, 가끔 쓰는 데이터는 Standard-IA, 접근 패턴을 모르면 Intelligent-Tiering, 장기 보관은 Glacier 계열을 쓴다.",
+      "query": "자주 안 쓰는 데이터를 싸게 보관하는 S3 등급"
+    },
+    {
+      "id": "t3",
+      "domain": "TECH",
+      "question": "RDS와 DynamoDB는 언제 써?",
+      "answer": "RDS는 MySQL, PostgreSQL 같은 관계형 데이터베이스를 관리형으로 제공하고, DynamoDB는 서버리스 NoSQL 키-값 데이터베이스로 밀리초 단위 응답과 자동 확장을 제공한다.",
+      "query": "관계형 관리형 DB와 NoSQL 키-값 DB 중 무엇을 고를지"
+    },
+    {
+      "id": "t4",
+      "domain": "TECH",
+      "question": "ELB와 Auto Scaling은 어떻게 같이 써?",
+      "answer": "Elastic Load Balancing은 들어오는 트래픽을 여러 인스턴스에 나눠 보내고, Auto Scaling은 부하에 따라 EC2 인스턴스 수를 자동으로 늘리거나 줄인다.",
+      "query": "트래픽이 늘면 서버를 자동으로 늘리고 요청을 나눠주는 방법"
+    },
+    {
+      "id": "t5",
+      "domain": "TECH",
+      "question": "Amazon CloudFront는 뭐야?",
+      "answer": "CloudFront는 전 세계 엣지 로케이션에 콘텐츠를 캐시해서 사용자와 가까운 곳에서 빠르게 전달하는 CDN 서비스다.",
+      "query": "전 세계 사용자에게 콘텐츠를 빠르게 전달하는 CDN"
+    },
+    {
+      "id": "b1",
+      "domain": "BILLING",
+      "question": "EC2 구매 옵션에는 어떤 것들이 있어?",
+      "answer": "온디맨드는 약정 없이 쓴 만큼, 예약 인스턴스와 Savings Plans는 1년·3년 약정으로 할인, 스팟 인스턴스는 남는 용량을 최대 90% 싸게 쓰지만 중단될 수 있다.",
+      "query": "중단돼도 괜찮은 배치 작업에 가장 싼 EC2 구매 방식"
+    },
+    {
+      "id": "b2",
+      "domain": "BILLING",
+      "question": "AWS Budgets와 Cost Explorer의 차이는?",
+      "answer": "Cost Explorer는 지난 비용과 사용량을 시각화하고 예측하는 도구이고, AWS Budgets는 비용·사용량 한도를 정해 초과하거나 초과가 예상되면 알림을 보낸다.",
+      "query": "예상 비용이 한도를 넘으면 알림을 받는 도구"
+    },
+    {
+      "id": "b3",
+      "domain": "BILLING",
+      "question": "AWS Support 플랜 종류는?",
+      "answer": "Basic, Developer, Business, Enterprise On-Ramp, Enterprise가 있고, Enterprise는 전담 기술 계정 관리자(TAM)와 15분 내 중요 장애 응답을 제공한다.",
+      "query": "기술 계정 관리자가 배정되는 지원 요금제"
+    },
+    {
+      "id": "b4",
+      "domain": "BILLING",
+      "question": "AWS 프리 티어는 어떻게 구성돼?",
+      "answer": "가입 후 12개월 무료, 기간 제한 없는 상시 무료, 일정 기간만 주는 체험판의 세 종류가 있다. 예를 들어 EC2 t2.micro나 t3.micro는 12개월 동안 월 750시간 무료다.",
+      "query": "신규 계정이 1년 동안 공짜로 쓸 수 있는 범위"
+    },
+    {
+      "id": "b5",
+      "domain": "BILLING",
+      "question": "AWS Organizations 통합 결제의 장점은?",
+      "answer": "여러 계정의 요금을 관리 계정 하나로 한 번에 결제하고, 사용량을 합산해 볼륨 할인과 예약 인스턴스 할인을 계정 간에 공유할 수 있다.",
+      "query": "여러 계정 요금을 한 번에 내고 사용량 할인을 합치는 방법"
+    }
+  ],
+  "negatives": [
+    { "group": "off-topic", "query": "김치찌개 맛있게 끓이는 법" },
+    { "group": "off-topic", "query": "토익 리스닝 점수 올리는 방법" },
+    { "group": "off-topic", "query": "파이썬 리스트를 정렬하는 방법" },
+    { "group": "off-topic", "query": "주말에 가볼 만한 서울 근교 여행지" },
+    { "group": "aws-not-saved", "query": "SNS와 SQS 차이" },
+    { "group": "aws-not-saved", "query": "Snowball은 언제 써?" },
+    { "group": "aws-not-saved", "query": "Route 53 라우팅 정책 종류" },
+    { "group": "aws-not-saved", "query": "Rekognition으로 무엇을 할 수 있어?" }
+  ]
+}
