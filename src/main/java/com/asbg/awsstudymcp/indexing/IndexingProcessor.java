@@ -98,8 +98,7 @@ class IndexingProcessor {
 			if (!indexed && !store.markProcessing(qa, embedding.modelId())) {
 				continue;
 			}
-			List<Float> vector = vectorFor(event.op(), qa, embedded);
-			putVector(qa, vector, indexed);
+			writeVector(event.op(), qa, embedded, indexed);
 
 			Optional<QaSnapshot> after = store.find(event.userId(), event.qaId());
 			if (after.isEmpty()) {
@@ -120,11 +119,14 @@ class IndexingProcessor {
 	}
 
 	/**
+	 * 벡터를 만들고(임베딩 또는 재사용) 저장한다.
 	 * @param rewriting 이미 완료 표시된 최신 버전을 다시 쓰는 중인지 (이 실행이 이전 버전 벡터로 덮어쓴 뒤)
 	 */
-	private void putVector(QaSnapshot qa, List<Float> vector, boolean rewriting) {
+	private void writeVector(IndexingEvent.Op op, QaSnapshot qa, Map<String, List<Float>> embedded,
+			boolean rewriting) {
 		try {
-			vectors.put(qa.qaId(), vector, qa);
+			// 임베딩 실패도 저장 실패와 같이 처리한다. 질문이 바뀌었으면 다시 쓸 때 새로 임베딩한다.
+			vectors.put(qa.qaId(), vectorFor(op, qa, embedded), qa);
 		}
 		catch (RuntimeException e) {
 			if (rewriting) {

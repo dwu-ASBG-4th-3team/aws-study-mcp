@@ -178,6 +178,28 @@ class IndexingProcessorTest {
 	}
 
 	@Test
+	void 최신_벡터를_다시_쓰려고_임베딩하다_실패해도_PENDING으로_돌린다() {
+		String qaId = put("q", Domain.TECH);
+		// 작업 B가 질문이 바뀐 v2를 끝낸 뒤, 작업 A가 v1 벡터로 덮어쓰고 v2를 새로 임베딩하다 실패한다.
+		embedding.onEmbed = () -> {
+			embedding.onEmbed = null;
+			editQuestion(qaId, "q2");
+			processor.process(event(Op.UPSERT, qaId), 1);
+			embedding.failure = new EmbeddingException("unavailable", true);
+		};
+
+		assertThatThrownBy(() -> processor.process(event(Op.UPSERT, qaId), 1)).isInstanceOf(IndexingException.class);
+		assertThat(vectors.metadata.get(qaId).question()).isEqualTo("q");
+		assertThat(snapshot(qaId).embeddingStatus()).isEqualTo(EmbeddingStatus.PENDING);
+
+		embedding.failure = null;
+		processor.process(event(Op.UPSERT, qaId), 2);
+
+		assertThat(vectors.metadata.get(qaId).question()).isEqualTo("q2");
+		assertThat(snapshot(qaId).embeddingStatus()).isEqualTo(EmbeddingStatus.COMPLETED);
+	}
+
+	@Test
 	void version_충돌이_마지막_수신까지_계속되면_FAILED를_남긴다() {
 		String qaId = put("q", Domain.TECH);
 		vectors.onPut = () -> rate(qaId, Rating.CONFUSED);
@@ -368,6 +390,16 @@ class IndexingProcessorTest {
 		item.setVerification(Verification.UNVERIFIED);
 		table.putItem(item);
 		return qaId;
+	}
+
+	// 질문 수정: 질문을 바꾸고 version을 1 올린다.
+	private void editQuestion(String qaId, String question) {
+		client.updateItem(r -> r.tableName(TABLE)
+			.key(key(qaId))
+			.updateExpression("SET question = :q, #v = #v + :one")
+			.expressionAttributeNames(Map.of("#v", "version"))
+			.expressionAttributeValues(Map.of(":q", AttributeValue.fromS(question), ":one",
+					AttributeValue.fromN("1"))));
 	}
 
 	// ③의 이해도 평가와 같은 방식: 필요한 필드만 바꾸고 version을 1 올린다.
