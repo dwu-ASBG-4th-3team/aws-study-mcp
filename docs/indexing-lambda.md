@@ -152,7 +152,7 @@ Gemini는 호출하지 않으므로 API Key가 필요 없습니다.
 | 서비스 | 액션 | 리소스 |
 | --- | --- | --- |
 | DynamoDB | `Scan`, `BatchGetItem`, `UpdateItem` | `clfqa-dev-qa` |
-| S3 Vectors | `ListVectors`, `DeleteVectors` | `clf-qa-vectors-dev/index/qa-index-gemini-v1` |
+| S3 Vectors | `ListVectors`, `GetVectors`, `DeleteVectors` (메타데이터를 같이 읽으려면 `GetVectors`도 필요) | `clf-qa-vectors-dev/index/qa-index-gemini-v1` |
 | SQS | `SendMessage` | `clfqa-dev-indexing` |
 | CloudWatch Logs | `CreateLogGroup`, `CreateLogStream`, `PutLogEvents` | `/aws/lambda/clfqa-dev-indexing-reprocess` |
 

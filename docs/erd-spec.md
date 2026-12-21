@@ -169,7 +169,7 @@ QA는 세션 대화와 분리된 학습 기록이며, `sessionId`는 기록이 �
 | 임베딩 모델 | `embeddingModel` | String | 선택 | 인덱싱에 사용한 모델 ID (예: `gemini-embedding-2`). 인덱싱 완료 시 기록 |
 | 인덱싱 일시 | `indexedAt` | String | 선택 | 벡터 저장 완료 시각. UTC, ISO 8601 |
 | 인덱싱 버전 | `indexedVersion` | Number | 선택 | 현재 벡터가 반영한 QA `version`. `COMPLETED` 기록 시 함께 기록. `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`일 때만 현재 내용으로 인덱싱이 끝난 것으로 본다 |
-| 임베딩 시도 횟수 | `embeddingAttempts` | Number | 선택 | 재처리 발행 시 1 증가. 5회가 되면(`embeddingAttempts >= 5`) 자동 재처리 중단 |
+| 임베딩 시도 횟수 | `embeddingAttempts` | Number | 선택 | 재처리 발행 시 1 증가. 5회가 되면(`embeddingAttempts >= 5`) 자동 재처리 중단. 인덱싱이 `COMPLETED`로 끝나면 삭제하므로, 이후 모델 전환 등 새 작업은 0부터 센다 |
 | 임베딩 오류 | `embeddingError` | String | 선택 | 마지막 실패의 오류 코드만 저장(메시지 본문·원문 미저장) |
 | 버전 | `version` | Number | 필수 | 낙관적 락 및 변경 감지. 최초 저장 시 1, 사용자 수정·피드백 갱신 때마다 1 증가. 인덱싱 Lambda의 임베딩 속성 갱신은 제외(증가시키지 않음) |
 | 생성 일시 | `createdAt` | String | 필수 | UTC, ISO 8601 |
@@ -608,7 +608,8 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
 - Lambda는 처음 읽은 QA의 `version`(이하 `:v`)을 기억하고, 인덱싱 상태를 갱신할 때 `attribute_exists(PK) AND version = :v`를 조건으로 건다.
 - `PROCESSING` 기록 전에, 처음 읽은 QA가 이미 같은 버전·같은 모델로 완료(`embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = 현재 모델`)되었으면 아무것도 하지 않고 메시지를 성공으로 처리한다. `PROCESSING` 기록 조건에도 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`를 걸어, 중복 작업이 완료 상태를 `PROCESSING`(이후 `FAILED`)으로 되돌리지 않게 한다. 조건이 실패하면 아래 `FAILED` 조건 실패와 같이 QA를 다시 읽어 원인을 구분한다.
 - `version` 충돌은 오류 재시도와 구분한다. 조건이 `version` 불일치로 실패하면 같은 실행 안에서 QA를 다시 읽어 처음부터 다시 처리한다(최대 3회). 메시지를 실패로 반환하지 않으므로, 처리 중 이해도 평가가 들어와도 SQS 수신 횟수가 늘지 않고 DLQ로 가지 않는다. 3회 모두 충돌할 때만 실패로 반환한다.
-- 완료를 기록할 때는 `COMPLETED`와 함께 `embeddingModel = 현재 모델`, `indexedAt`, `indexedVersion = :v`를 기록한다. 현재 내용으로 완료되었는지는 `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`로 판단한다. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료로 보지 않는다.
+- 완료를 기록할 때는 `COMPLETED`와 함께 `embeddingModel = 현재 모델`, `indexedAt`, `indexedVersion = :v`를 기록한다. 현재 내용으로 완료되었는지는 `embeddingStatus = COMPLETED AND indexedVersion = version AND embeddingModel = 현재 모델`로 판단한다. 평가로 `version`이 오르거나 모델이 바뀌면 이전 `COMPLETED`는 현재 완료로 보지 않는다. 완료를 기록할 때 `embeddingError`와 `embeddingAttempts`를 함께 삭제한다.
+- 완료 상태만 보고 건너뛰는 규칙에는 예외가 하나 있다. 같은 실행 안에서 이 작업이 이전 `version`으로 벡터를 저장한 뒤 `version` 변경을 발견했다면, 다시 읽었을 때 다른 작업이 최신 `version`을 이미 완료했더라도 건너뛰지 않는다. 이 작업이 방금 최신 벡터를 이전 내용으로 덮어썼을 수 있기 때문이다. 이때는 `PROCESSING`을 기록하지 않고(완료 상태를 되돌리지 않음) 최신 내용으로 벡터를 다시 쓴 뒤 `COMPLETED`를 다시 기록한다(조건 `attribute_exists(PK) AND version = :v`).
 - 최종 실패로 `FAILED`를 기록할 때는 `attribute_exists(PK) AND version = :v AND NOT (embeddingStatus = COMPLETED AND indexedVersion = :v AND embeddingModel = :현재_모델)`를 조건으로 건다. 조건이 실패하면 QA를 다시 읽어 원인을 구분한다.
   - QA 없음: 벡터를 삭제하고 메시지를 성공으로 처리한다.
   - 같은 버전·같은 모델로 이미 완료됨(중복 작업이 먼저 성공): 아무것도 바꾸지 않고 메시지를 성공으로 처리한다.
@@ -620,7 +621,7 @@ G1 이후 비동기 임베딩 및 벡터 인덱싱 작업이 수행되는 과정
   - QA가 삭제되었으면 방금 저장한 벡터를 삭제하고 종료한다.
   - `version`이 `:v`와 다르면 상태를 갱신하지 않고, 같은 실행 안에서 최신 원문으로 다시 처리해 같은 `qaId` 벡터를 덮어쓴다(충돌 규칙과 같음). 지연된 이전 버전 작업이 최신 벡터를 덮어쓴 경우도 그 작업이 이 단계에서 스스로 복구한다.
   - `version`이 `:v`와 같을 때만 조건부 쓰기로 `COMPLETED`를 기록한다.
-- 벡터 저장 후 재조회 전에 Lambda가 중단되면 복구는 SQS 재전달과 DLQ 재드라이브에 달려 있어 복구 시간의 상한을 보장하지 않는다. 이 경우를 놓치지 않도록 주기 정합성 점검에서 `ListVectors`(메타데이터 포함)로 벡터의 `qaVersion`과 DynamoDB의 `indexedVersion`을 비교하고, 다르면 `UPSERT`를 다시 발행한다(indexing.md 7-3).
+- 벡터 저장 후 재조회 전에 Lambda가 중단되면 복구는 SQS 재전달과 DLQ 재드라이브에 달려 있어 복구 시간의 상한을 보장하지 않는다. 이 경우를 놓치지 않도록 주기 정합성 점검에서 `ListVectors`(메타데이터 포함)로 벡터의 `qaVersion`과 DynamoDB의 `indexedVersion`을 비교한다. 다르면 QA의 `embeddingStatus`를 `PENDING`으로 바꾼 뒤(조건 `version = :v AND embeddingStatus = COMPLETED AND indexedVersion = :읽은_indexedVersion`) `UPSERT`를 다시 발행한다. `COMPLETED`로 두면 Lambda가 현재 완료로 보고 건너뛰어 오래된 벡터가 남기 때문이다(indexing.md 7-3).
 - 복구 전까지는 벡터가 이전 본문 기준일 수 있다. 이 동안에도 검색 결과의 본문·메타데이터는 DynamoDB 최신 원문으로 반환하며, 순위만 이전 벡터 기준일 수 있다.
 - DELETE 메시지 처리 시 메시지의 사용자 ID 범위에서 QA 항목이 없는 것을 확인한 후 해당 벡터를 삭제한다.
 - 동일한 `UPSERT`·`UPDATE_META`·`DELETE` 메시지가 중복 수신되어도 데이터 정합성이 유지되어야 한다.
