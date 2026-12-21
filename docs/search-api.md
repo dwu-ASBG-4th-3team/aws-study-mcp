@@ -150,7 +150,7 @@ SearchQuery.of(question, 3, null, null).excludingSuspectedWrong();
 | --- | --- | --- |
 | `S3_VECTORS_BUCKET` | `clf-qa-vectors-dev` | 벡터 버킷 |
 | `S3_VECTORS_INDEX` | `qa-index-gemini-v1` | 벡터 인덱스 |
-| `SEARCH_MIN_SIMILARITY` | `0` | 최소 유사도. 평가 후 정함 |
+| `SEARCH_MIN_SIMILARITY` | `0` | 최소 유사도. 평가 결과 `0.6` 제안 ([search-verification.md](search-verification.md) 5-3절) |
 | `AWS_REGION` | - | DynamoDB와 같은 값 사용 |
 
 ECS Task Role에 필요한 권한(②): `s3vectors:QueryVectors`, `s3vectors:GetVectors`(필터를 쓰는 조회에 필요) — 리소스 `arn:aws:s3vectors:ap-northeast-2:<계정>:bucket/clf-qa-vectors-dev/index/qa-index-gemini-v1`
@@ -159,7 +159,7 @@ ECS Task Role에 필요한 권한(②): `s3vectors:QueryVectors`, `s3vectors:Get
 
 | 항목 | 제안 | 상대 |
 | --- | --- | --- |
-| 최소 유사도 값 | 평가 질문셋에서 관계없는 질문의 최고 유사도보다 조금 높게. 평가 전에는 0 (필터 없음) | ④ 평가 후 |
+| 최소 유사도 값 | `0.6`. 평가에서 정답 최소 0.638, 관계없는 일상 질문 최고 0.552, 저장 안 한 AWS 주제 최고 0.696 ([search-verification.md](search-verification.md) 5-3절) | ②·① (ECS 환경변수) |
 | REST 오류 본문 형식 | `{ code, message }` | ① |
 | REST 경로 | `POST /api/search` | ①, ⑦ |
 | `ask_study`에서 오류 의심 QA 제외 | 제외 | ⑤ |
