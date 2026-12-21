@@ -19,6 +19,10 @@ public class WebStudyService {
 	}
 
 	public MessageRes answer(String authenticatedUserId, String sessionId, String question) {
+		return answer(authenticatedUserId, sessionId, question, null);
+	}
+
+	public MessageRes answer(String authenticatedUserId, String sessionId, String question, String requestId) {
 		String normalizedQuestion = new AskStudyService.Request(question).question();
 		// findRecent은 세션 소유권을 확인하고 최대 5개를 오래된 순서로 반환한다.
 		var recent = messages.findRecent(authenticatedUserId, sessionId).stream()
@@ -28,7 +32,12 @@ public class WebStudyService {
 		if (Thread.currentThread().isInterrupted()) {
 			throw new ApiException(CommonErrorCode.CONFLICT, "답변 요청이 중단되었습니다.");
 		}
-		return MessageRes.from(messages.save(authenticatedUserId, sessionId, normalizedQuestion,
-				answer.answer(), answer.referenceQaIds()));
+		return MessageRes.from(requestId == null
+				? messages.save(authenticatedUserId, sessionId, normalizedQuestion, answer.answer(), answer.referenceQaIds())
+				: messages.save(authenticatedUserId, sessionId, normalizedQuestion, answer.answer(), answer.referenceQaIds(), requestId));
+	}
+
+	public void cancel(String userId, String sessionId, String requestId) {
+		messages.cancelAnswer(userId, sessionId, requestId);
 	}
 }

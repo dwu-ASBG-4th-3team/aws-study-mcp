@@ -163,6 +163,78 @@ class WebStudyIntegrationTest {
 	}
 
 	@Test
+	void cancellingDuringGenerationPreventsMessageAndSessionUpdate() throws Exception {
+		var generationStarted = new java.util.concurrent.CountDownLatch(1);
+		var resumeGeneration = new java.util.concurrent.CountDownLatch(1);
+		String requestId = java.util.UUID.randomUUID().toString();
+		var previous = sessions.get(userId, sessionId, null, null);
+		when(generation.generate(anyString(), anyString())).thenAnswer(call -> {
+			generationStarted.countDown();
+			assertTrue(resumeGeneration.await(10, java.util.concurrent.TimeUnit.SECONDS));
+			return """
+				{"answer":"객체 스토리지예요.","sources":[]}
+				""";
+		});
+
+		try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+			var answer = executor.submit(() -> mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content("""
+						{"question":"S3가 뭐야?","requestId":"%s"}
+						""".formatted(requestId))));
+			try {
+				assertTrue(generationStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+				mvc.perform(post("/api/sessions/{sessionId}/messages/{requestId}/cancel", sessionId, requestId))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.result").value(true));
+			} finally {
+				resumeGeneration.countDown();
+			}
+			answer.get(10, java.util.concurrent.TimeUnit.SECONDS).andExpect(status().isConflict());
+		}
+		assertTrue(messages.findRecent(userId, sessionId).isEmpty());
+		assertEquals(previous, sessions.get(userId, sessionId, null, null));
+	}
+
+	@Test
+	void cancellationCanArriveBeforeQuestionAndCannotCancelAnotherUsersAnswer() throws Exception {
+		String requestId = java.util.UUID.randomUUID().toString();
+		String otherUser = Ulid.next();
+		String otherSession = sessions.create(otherUser).sessionId();
+		mvc.perform(post("/api/sessions/{sessionId}/messages/{requestId}/cancel", otherSession, requestId))
+			.andExpect(status().isNotFound());
+		for (int attempt = 0; attempt < 2; attempt++) {
+			mvc.perform(post("/api/sessions/{sessionId}/messages/{requestId}/cancel", sessionId, requestId))
+				.andExpect(status().isOk());
+		}
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"answer":"객체 스토리지예요.","sources":[]}
+			""");
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"question":"S3가 뭐야?","requestId":"%s"}
+					""".formatted(requestId))).andExpect(status().isConflict());
+		assertTrue(messages.findRecent(userId, sessionId).isEmpty());
+	}
+
+	@Test
+	void cancellationAfterCommitReturnsConflictAndKeepsMessage() throws Exception {
+		String requestId = java.util.UUID.randomUUID().toString();
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"answer":"객체 스토리지예요.","sources":[]}
+			""");
+		mvc.perform(post("/api/sessions/{sessionId}/messages", sessionId)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"question":"S3가 뭐야?","requestId":"%s"}
+					""".formatted(requestId))).andExpect(status().isOk());
+
+		mvc.perform(post("/api/sessions/{sessionId}/messages/{requestId}/cancel", sessionId, requestId))
+			.andExpect(status().isConflict());
+		assertEquals(1, messages.findRecent(userId, sessionId).size());
+	}
+
+	@Test
 	void rejectsQuestionForAnotherUsersSessionBeforeSearchOrGeneration() throws Exception {
 		String ownerId = Ulid.next();
 		String privateSession = sessions.create(ownerId).sessionId();

@@ -1,5 +1,7 @@
 package com.asbg.awsstudymcp.study;
 
+import java.util.UUID;
+
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,9 +27,16 @@ public class WebStudyController {
 	@Operation(summary = "웹 AI에 질문하고 대화 메시지 저장")
 	@PostMapping("/api/sessions/{sessionId}/messages")
 	public BaseResponse<MessageRes> answer(@PathVariable String sessionId, @RequestBody QuestionRequest request) {
-		return BaseResponse.success(study.answer(currentUser.currentUserId(), sessionId, request.question()));
+		String requestId = request.requestId() == null ? null : request.requestId().toString();
+		return BaseResponse.success(study.answer(currentUser.currentUserId(), sessionId, request.question(), requestId));
 	}
 
-	public record QuestionRequest(String question) {
+	@PostMapping("/api/sessions/{sessionId}/messages/{requestId}/cancel")
+	public BaseResponse<Boolean> cancel(@PathVariable String sessionId, @PathVariable UUID requestId) {
+		study.cancel(currentUser.currentUserId(), sessionId, requestId.toString());
+		return BaseResponse.success(true);
+	}
+
+	public record QuestionRequest(String question, UUID requestId) {
 	}
 }
