@@ -25,6 +25,7 @@ jobs:
   # 배포할 커밋이 dev의 최신 커밋이고 CI를 통과했는지 확인한다.
   # 예전 CI 실행을 Re-run해도 이전 버전으로 되돌아가지 않도록, 최신이 아니면 배포를 건너뛴다.
   # 수동 실행도 CI가 성공한 커밋만 배포한다.
+  # CI 완료로 시작된 실행은 if에서 성공을 확인했으므로 다시 조회하지 않는다(직후에는 API 반영이 늦다).
   check:
     if: >-
       vars.CD_ENABLED == 'true' &&
@@ -40,20 +41,25 @@ jobs:
       - id: latest
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           LATEST=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
-          CI_OK=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           if [ "$SHA" != "$LATEST" ]; then
             echo "::notice::$SHA 는 dev 최신 커밋($LATEST)이 아니라 배포를 건너뜁니다."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
-          elif [ "$CI_OK" = "0" ]; then
-            echo "::notice::$SHA 는 CI 성공 기록이 없어 배포를 건너뜁니다."
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            CI_OK=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)
+            if [ "$CI_OK" = "0" ]; then
+              echo "::notice::$SHA 는 CI 성공 기록이 없어 배포를 건너뜁니다."
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: check
@@ -70,19 +76,21 @@ jobs:
     steps:
       # 잠금을 얻은 시점에 CI를 통과한 dev의 가장 최신 커밋을 배포한다.
       # 대기 중에 다른 배포에 밀려 취소된 커밋이 있어도, 실행되는 배포가 그보다 새로운 정상 커밋을 배포한다.
+      # 성공 기록은 반영이 늦을 수 있어, 조회한 커밋이 check의 커밋보다 새로울 때만 바꾼다.
       - id: target
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKED: ${{ needs.check.outputs.sha }}
         run: |
-          TARGET=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&event=push&status=success&per_page=1" \
+          TARGET="$CHECKED"
+          FOUND=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&event=push&status=success&per_page=1" \
             --jq '.workflow_runs[0].head_sha // empty')
-          if [ -z "$TARGET" ]; then
-            echo "::error::CI를 통과한 dev 커밋을 찾지 못했습니다."
-            exit 1
-          fi
-          if [ "$TARGET" != "$CHECKED" ]; then
-            echo "::notice::대기 중에 CI를 통과한 새 커밋이 있어 $CHECKED 대신 $TARGET 을 배포합니다."
+          if [ -n "$FOUND" ] && [ "$FOUND" != "$CHECKED" ]; then
+            ORDER=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CHECKED...$FOUND" --jq .status)
+            if [ "$ORDER" = "ahead" ]; then
+              echo "::notice::대기 중에 CI를 통과한 새 커밋이 있어 $CHECKED 대신 $FOUND 을 배포합니다."
+              TARGET="$FOUND"
+            fi
           fi
           echo "sha=$TARGET" >> "$GITHUB_OUTPUT"
 
