@@ -167,6 +167,19 @@ API 코드 수정이나 ECS 재배포 없이 미생성 조회와 정상 결과 �
 검증 후 테스트 계정 전용 S3 임시 객체만 삭제했다. 두 API를 다시 호출해 모두 HTTP 200과
 `analysisAvailable=false`로 복귀한 것을 확인했다. 원본 fixture와 Cognito 테스트 계정은 유지했다.
 
-- 웹 담당자에게 API 연동 정보를 전달할 예정이다.
-- Gate A2에서는 수동으로 준비한 JSON을 조회했다. [Gate A3 운영 기록](analytics-pipeline.md)에 따르면 12월 19일 대상 0명으로 후속 예약과 분석 배치의 정상 종료를 확인했다. 자동 게시된 JSON 조회, 마지막 QA 삭제 후 0건 갱신 및 웹 통합은 별도로 검증한다.
+- Gate A2에서는 수동으로 준비한 JSON을 조회했다. 아래 자동 게시 검증과 웹 대시보드의 브라우저 연동 검증은 별개다. 브라우저 연동은 확인 중이다.
 - 실제 배포 환경에서 권한 오류, 서비스 장애, 타임아웃을 강제로 재현하는 테스트는 수행하지 않았다.
+
+## 12월 22일 자동 게시 결과 조회
+
+이 결과는 [WEB_ANSWER 입력 호환성 보완](analytics-pipeline.md#web_answer-입력-호환성) 전 운영 배치에서 확인했다. 당시 Export에 마커가 없었다. 같은 날 오후 배포한 Result는 REST 응답·JSON 계약을 유지한다. 실제 마커 포함 배치와 웹 대시보드 연동은 별도 검증 대상이다.
+
+2026-12-22 실제 Cognito 인증과 배포된 CloudFront 경로를 이용한 담당자 Postman 기록이다. 마지막 QA 삭제 후 [정기 배치](analytics-pipeline.md)가 갱신한 S3 JSON과 세 응답의 analyzedAt이 모두 `2026-12-21T18:06:18.987Z`(22일 03:06:18.987 KST)로 일치했다. 세 요청 모두 HTTP 200, analysisAvailable=true였다. 응답 시간은 요청별 단일 측정값이며 평균이나 성능 보장 수치로 사용하지 않는다.
+
+|GET 요청|시간|응답 확인|
+|---|---:|---|
+|/api/analytics/summary|600ms|isSuccess=true, COMMON_200, totalQuestions=0, recentQuestions=0, 기본 CLF 도메인 4개|
+|/api/analytics/repeated-questions|105ms|domain=null, taggedQuestionCount=0, totalRepeatCount=0, repeatRate=null, repeatedTopics=[]|
+|/api/analytics/repeated-questions?domain=SECURITY|86ms|domain=SECURITY, taggedQuestionCount=0, totalRepeatCount=0, repeatRate=null, repeatedTopics=[]|
+
+요약의 모든 도메인에서 questionCount와 confusionRate는 0, 분모가 없는 기타 비율과 reviewScore는 null, reviewPriority는 INSUFFICIENT_DATA였다. weakTopics와 nextReviewItems는 빈 배열이었다. 기존 미생성 응답은 analysisAvailable=false, analyzedAt과 집계 수치는 null이며 결과 배열은 비어 있다. 정상 0건은 분석 시각과 집계값 0을 유지한다.

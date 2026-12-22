@@ -75,6 +75,10 @@ def groups(reader):
 
 
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
+WEB_ANSWER = re.compile(
+    rf"WEB_ANSWER#{ULID.pattern}#"
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+)
 
 
 def saved_before(row, snapshot):
@@ -113,11 +117,15 @@ def export_users(reader, expected, snapshot):
                 or None in row.values()
                 or not sk
                 or (last and sk <= last)
-                or not re.fullmatch(r"(QA|SESSION|MSG|FB|IDEM)#.+", sk, re.DOTALL)
                 or row["is_active_qa"].lower() != str(sk.startswith("QA#")).lower()
             ):
                 raise Failure(9, "invalid_export_row")
             last = sk
+            # Answer/cancel markers count toward Export completeness, not QA history.
+            if WEB_ANSWER.fullmatch(sk):
+                continue
+            if not re.fullmatch(r"(QA|SESSION|MSG|FB|IDEM)#.+", sk, re.DOTALL):
+                raise Failure(9, "invalid_export_row")
             if uid not in EXCLUDED and (
                 sk.startswith("QA#") or saved_before(row, snapshot)
             ):

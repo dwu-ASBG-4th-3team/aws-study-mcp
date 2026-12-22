@@ -1,6 +1,6 @@
 # Gate A3 정기 학습 분석
 
-2026-12-21 KST 기준 12월 20·21일 정기 게시와 21일 Check 교체 후 첫 정시 검사를 확인했다. 마지막 QA 삭제 후 정상 0건 검증은 22일 예정이다.
+2026-12-22 KST 기준 정기 게시 3회와 마지막 QA 삭제 후 정상 0건 갱신·조회까지 확인했다. 웹 답변 처리 마커를 지원하는 Result를 배포했다. 실제 마커 포함 배치 검증과 공용 Scheduler 경보 원인 확인은 남아 있다.
 [Gate A1 분석 근거](../analytics/README.md) · [INT-006과 REST 계약](analytics-api.md) · [삭제 정책](erd-spec.md)
 
 ## AWS 구축 현황
@@ -34,7 +34,8 @@ Python 3.13 x86_64를 사용한다. A1 표준 라이브러리와 zoneinfo, datet
 
 |함수|배포물|CodeSha256|
 |---|---|---|
-|Start·Result|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
+|Start 운영본 및 Result 구버전(마커 미지원)|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
+|Result (12월 22일 교체)|`build/analytics/web-answer-compatibility-20261222/analytics-lambda.zip`|`qIGOzK+vV2XXn1rs5H8jOkpQzOyhGDP8um7E5ESexVY=`|
 |Check 최초 감시 버전(롤백용)|`build/analytics/monitoring-20261221/analytics-lambda.zip`|`2msPDZzeDPWtRBPOMx3SBk2GXimCgIR+mjmYgEfTlnU=`|
 |Check 최종|`build/analytics/monitoring-final-20261221/analytics-lambda.zip`|`OVjMzD0U8ihQCdykmQI22IbC7DXeOWpkRsCBxZbddro=`|
 
@@ -220,20 +221,66 @@ AWS 리소스 수준 권한 근거는 [DynamoDB](https://docs.aws.amazon.com/ser
 
 Start의 Export 요청, S3 배치 상태 저장, 일회성 예약으로 연결된 Check, Glue Location 변경, Athena 실행, Result 종료와 잠금 해제까지 확인했다. 기존 fixture 사용자 3명은 제외되고 실제 QA는 오후에 생성됐다. 기존 테스트 결과 3개는 유지됐다. 이 검증 배치에서는 대상이 없어 사용자별 게시를 수행하지 않았다.
 
-## 정기 publish 검증 (2026-12-20~21 KST)
+## 저장 경로 대조
 
-|실제 측정 항목|analytics-20261220|analytics-20261221|
-|---|---:|---:|
-|snapshotAt (KST)|02:55:38.766|02:55:38.826|
-|실행 구간 (KST)|03:00:37.083~03:09:32.307|03:00:37.160~03:06:37.070|
-|처리 시간|535.224초|359.910초|
-|Export 항목 수 / 소요 시간|52건 / 294.384초|71건 / 122.921초|
-|Athena 실행 / 스캔|758ms / 5,657B|644ms / 8,423B|
-|게시 성공 / 대상|2/2|7/7|
-|실패 / 복구 횟수|0 / 0|0 / 0|
-|종료 상태|COMPLETED|COMPLETED|
+2026-12-22 확인한 dev `5730afa` 기준이다. 아래 Java 경로는 `src/main/java/com/asbg/awsstudymcp/` 기준이며 테스트는 같은 패키지의 `src/test/java/`에 있다. 이 버전에는 22일 배치 이후 병합된 웹 요약 변경(#75)도 있으므로 이번 배치로 그 변경의 운영 동작까지 입증할 수 없다.
 
-두 배치 모두 Check 교체 전에 실행됐다. Export와 Athena 시간은 서비스 응답 기준이며 후속 확인 대기를 포함한 배치 상태의 exportMs·queryMs와 구분한다.
+|진입점|저장 및 분석 필드|운영 판정|
+|---|---|---|
+|MCP `save_qa` · `mcp/QaTools.saveQa`|영역을 생략하면 `qa/QaService.save`가 UNCLASSIFIED를 사용한다. tags를 저장하지만 primaryTag를 직접 설정하지 않는다. `qa/DynamoDbQaRepository.save` 또는 키 사용 시 `saveIfKeyUnused`로 단건 저장한다.|PASS · 단건 이력과 연결된 4건 모두 질문 수에 포함됐다. 네 건 모두 primaryTag가 없어 태그별 반복 집계에서는 제외됐다.|
+|MCP `ask_study` · `mcp/StudyTools.askStudy`|도구 활성화 시 `study/DefaultAskStudyService.askStudy` → `qa/DynamoDbAskStudyPersistence.save` 및 `toItem`으로 생성한 답변·분류·대표 태그를 자동 저장한다. 키 사용 시 완료 이력에 questionHash와 qaId를 함께 기록한다.|PARTIAL · 코드와 로컬 저장 테스트는 확인했다. 20~22일 원본에서 완료 이력과 같은 사용자의 활성 QA를 직접 연결하지 못했다.|
+|웹 REST-015 · `POST /api/sessions/{sessionId}/records`|겉으로 보이는 세션 대화는 MSG다. `study/RecordStudyController.save` → `study/RecordStudyService.save/prepare/summarize` → `qa/DynamoDbRecordedStudyPersistence.save/write/toItem`이 요약 QA에 sessionId·domain·primaryTag 등을 설정하고 QA 목록·체크포인트·일괄 키를 한 트랜잭션으로 저장한다.|PASS · 일괄 저장 이력으로 6건을 확인했다. 웹 기록 저장 API 경로까지의 판정이며 요청을 보낸 브라우저나 대시보드 화면은 미확인이다.|
+
+세 경로 모두 `auth/CognitoCurrentUserProvider.currentUserId()`의 인증된 sub를 사용한다. `qa/QaItem.create`와 `common/Keys`가 PK `USER#{sub}`, SK `QA#{qaId}`, userId, qaId, domain, createdAt을 설정한다. SK 접두사로 유형을 식별한다. 미평가 QA는 latestFeedback이 없을 수 있고 `DynamoDbQaRepository.updateRating`이 최신 평가를 갱신한다. `analytics/extract.sql`은 USER# 행을 읽어 QA#만 활성으로 표시한다. `pipeline/results.py`의 `targets`와 `build_results.py`의 `build`는 QA#만 질문 수에 넣는다. source나 세션 존재 여부로 필터링하지 않는다. FB·IDEM·SESSION은 조건에 따라 저장 이력으로만 쓰며 MSG는 질문으로 세지 않는다.
+
+**실제 대조 방법** — 22일 Export 90건(QA 28, FB 18, SESSION 17, MSG 16, IDEM 11)과 CSV 90행에서 QA 키 28개가 일치했다. fixture QA 18건을 제외한 운영 QA 10건을 사용자별로 다시 계산했다. 빈 결과 보유자를 포함한 대상 10명의 상태가 모두 SAVED였고 같은 snapshotAt·analyzedAt으로 재계산한 JSON 10개가 S3와 모두 일치했다. 사용자 수와 질문 수는 별도 집계다.
+
+저장 경로는 `idempotency/IdempotencyItem` 생성 메서드와 21·22일 Export의 동일 사용자·QA 키를 대조했다. 21일 `forSingle` 형식(단일 qaId, questionHash 없음) 4건이 22일에도 남았다. `forBatch`의 qaIds와 sessionId가 함께 일치한 22일 5건에 21일 이력으로 추가 확인한 1건을 합쳤다. 중복은 제외했다. `forAskResult`는 단일 qaId 외에 questionHash를 남긴다. source나 SESSION만으로 호출 경로를 추정하지 않았다. 키 미사용 또는 TTL 만료 시 이 방식으로 모든 기록의 출처를 복원할 수는 없다.
+
+**로컬 근거** — `McpUserIsolationTest.concurrentSavesStayWithTheirOwnUser`, `QaServiceTest.saveStoresMcpDefaults`, `WebStudyIntegrationTest`의 메시지 저장·기록 생성·MCP 재시도 사례와 `StudyStorageContractIntegrationTest`의 단일 재시도·일괄 저장·체크포인트 충돌 테스트를 확인했다. [PR #69](https://github.com/dwu-ASBG-4th-3team/aws-study-mcp/pull/69)의 DynamoDB Local 3건 및 웹·저장 연동 18건은 운영 호출 수에 포함하지 않는다.
+
+### WEB_ANSWER 입력 호환성
+
+[PR #68](https://github.com/dwu-ASBG-4th-3team/aws-study-mcp/pull/68)의 `fb8926a`에서 웹 답변 저장·취소 간 충돌을 제어하는 마커를 추가했다. `message/DynamoDbMessageRepository.save`는 requestId가 있을 때, `cancelAnswer`는 취소 시 `answerMarker`를 쓴다. PK는 `USER#{sub}`, SK는 `WEB_ANSWER#{sessionId}#{requestId}`다. cancelled는 BOOL(답변 저장 false, 취소 true), expiresAt은 현재 시각에서 86,400초 뒤의 epoch 초(N)다.
+
+기존 SQL은 USER# 파티션의 이 행도 반환한다. 운영 Result의 입력 검증기는 모의 단일 행에서 `ANALYTICS_009 / invalid_export_row`로 게시 전 전체 처리를 중단했다. 22일 원본 90행에는 마커가 없어서 영향을 받지 않았다.
+
+- 로컬 `analytics/pipeline/results.py`의 `export_users`는 서버 생성 세션 ULID와 Java UUID.toString()의 소문자 하이픈 표기를 모두 만족하는 키만 추가로 허용한다. SQL에 없는 cancelled·expiresAt 값은 CSV에서 검증하지 않는다.
+- 정렬·중복·활성 QA 표시·총건수 검증을 유지한다. 마커는 전체 행 수에 포함하고 저장 이력과 QA 집계에서 제외한다. 기존 S3 보유자와 유효 저장 이력에 따른 0건 갱신은 유지한다. 알 수 없는 유형과 잘못된 키는 계속 거부한다.
+- 합성 입력 6개 테스트를 추가했다. 22일 실제 CSV 90행과 여기에 합성 마커 3행을 더한 93행을 메모리에서 비교했다. 기존 QA 사용자, 활성 QA 0건 사용자, 신규 마커 전용 사용자를 포함했다. 대상은 동일했고 두 입력 모두 기존 S3 결과 10개(정상 0건 3개 포함)와 재계산 JSON이 전부 일치했다.
+- 22일 로컬 Python 111건, 기존 Start·Check와 새 Result 조합 112건(반복 점검 1건 포함, 중복 합산 금지), Ruff 정적·포맷 검사 통과. Java는 변경이 없어 전체 테스트를 다시 실행하지 않았다.
+
+**Result 배포 확인** — 2026-12-22 15:57:05 KST(AWS LastModified)에 `clfqa-dev-analytics-result`만 교체했다. 15:58 조회에서 세 함수 모두 Active / Successful이었다. Result의 CodeSha256은 상단 표의 로컬 ZIP과 일치했고 ZIP 내 results.py도 작업본과 일치했다. Start·Check 해시와 세 함수의 실행 설정·역할·환경변수를 유지했다. `handlers.advance`에서 RESULT만 `generate`를 실행하고 Check 감시가 참조하는 PREFIX·EXCLUDED는 그대로다.
+
+교체 후 22일 배치는 COMPLETED, SAVED 10건, 실패·복구 0건이었다. 상태 객체는 03:06:21 이후 수정되지 않았다. 운영 결과 10개 모두 기존 snapshotAt·analyzedAt을 유지했고 Glue 잠금·Lease·후속 예약은 해제 상태였다. 일일·복구 예약은 모두 ENABLED였다. 15:58 조회 시 경보 7개는 OK, 공용 scheduler-errors는 교체 전 15:50:49부터 ALARM이었다. 이 경보는 인덱싱 담당자에게 별도 확인 요청한 공용 그룹 이슈다.
+
+16:00:53 KST까지 Check 자연 호출 2회(15:58:26, 16:00:26) 모두 정상 REPORT를 확인했다. 16시 publication_audit에서 10명 전원을 검사했고 missing, stale, invalid, unavailable, unverified가 모두 0이었다. Result의 배포 후 실행 기록은 없었다.
+
+**다음 자연 배치** — 12월 23일 03시 이후 실제 마커 존재 여부, Export 건수와 CSV 행 수, invalid_export_row 발생 여부, 대상·게시·실패 수 및 정상 0건 유지 여부를 대조한다. 완료 후 정시 검사에서 누락·미갱신을 확인한다. 복구 Scheduler는 Check만 직접 호출하므로 Check의 정상 종료가 수정된 Result의 실행 증빙은 아니다. 마커가 없으면 실제 입력 호환성은 미검증으로 남긴다.
+
+**Result 배포 및 롤백 절차**
+
+1. 배치 상태 파일과 일회성 Scheduler를 확인한다. 진행 중인 배치가 종료되고 실행 중이거나 예약된 Result 호출이 없는 시점에 교체한다.
+2. 후속 예약은 함수 버전을 고정하지 않는다. 특히 `PROCESSING` 중 일부 사용자에게 게시한 뒤 구버전이 후속 호출을 받으면, 진행도를 확인하기 전에 CSV를 다시 검증하면서 마커를 거부해 `ANALYTICS_009 / invalid_export_row`로 배치가 `FAILED`가 될 수 있다.
+3. 긴급 복원에도 `WEB_ANSWER`를 지원하는 검증된 Result ZIP만 사용한다. 상단의 구버전은 이후 마커가 포함된 배치도 처리할 수 없다. 호환 버전이 없으면 구버전 복원을 보류한다.
+4. 부분 게시 후 `FAILED`로 종료되면 호환 버전을 재배포해도 Check가 해당 배치를 자동 재개하지 않는다. 이미 게시한 결과는 유지되며 나머지 사용자는 이전 결과가 남거나 결과가 없을 수 있다. 배치별 게시 기록과 S3 결과의 `snapshotAt`을 대조해 영향을 파악하고 다음 정상 배치에서 갱신 여부를 확인한다.
+
+## 정기 publish 검증 (2026-12-20~22 KST)
+
+|실제 측정 항목|analytics-20261220|analytics-20261221|analytics-20261222|
+|---|---:|---:|---:|
+|snapshotAt (KST)|02:55:38.766|02:55:38.826|02:55:38.939|
+|실행 구간 (KST)|03:00:37.083~03:09:32.307|03:00:37.160~03:06:37.070|03:00:37.167~03:06:20.775|
+|처리 시간|535.224초|359.910초|343.608초|
+|Export 항목 수 / 소요 시간|52건 / 294.384초|71건 / 122.921초|90건 / 126.773초|
+|Athena 실행 / 스캔|758ms / 5,657B|644ms / 8,423B|682ms / 12,699B|
+|게시 성공 / 대상|2/2|7/7|10/10|
+|실패 / 복구 횟수|0 / 0|0 / 0|0 / 0|
+|종료 상태|COMPLETED|COMPLETED|COMPLETED|
+
+정기 publish 3/3회 완료, 누적 Export 213건, Athena 스캔 26,779 Bytes, 게시 19/19건(100%), 실패 0건이다. 게시 수는 날짜별 합계로 같은 사용자를 여러 날 포함한다. startedAt부터 completedAt까지 평균 약 6분 53초이며 날짜별 데이터와 예약 대기가 달라 성능 최적화 효과로 해석하지 않는다.
+
+20·21일은 Check 교체 전, 22일은 최종 교체 후 실행됐다. 22일 scheduledAt은 03:00:00, analyzedAt은 03:06:18.987 KST였다. processedUserCount=10, errorCode=null, catalogSafe=true, lease와 schedule은 null이었고 Glue 잠금도 해제됐다. 표의 시간은 각 서비스 응답 기준이다. 22일 Athena 전체 682ms 중 엔진 실행은 556ms였다. Scheduler 확인 대기를 포함한 Export·쿼리 단계는 각각 177.363초와 64.898초였다.
 
 ### 테스트 계정의 데이터 변화
 
@@ -259,13 +306,28 @@ QA 1·3·4·5의 DELETE는 모두 HTTP 200, deleted=true였고 개별 GET은 모
 
 일 단위 스냅샷 정책에 따라 두 분석 API의 analyzedAt은 `2026-12-20T18:06:35.979Z`로 유지됐다. REST-006은 HTTP 200(80ms), totalQuestions=4, recentQuestions=4였다. REST-007은 HTTP 200(76ms), taggedQuestionCount=4, totalRepeatCount=2, repeatRate=50.00이었다.
 
-### 12월 22일 예정
+### 12월 22일 마지막 QA 삭제 반영
 
-마지막 QA 삭제가 PITR에 반영된 뒤 03시 정기 배치에서 기존 결과 보유 사용자가 다시 선택되는지 확인한다. 최신 snapshotAt, 정상 0건 JSON, 기본 도메인 4개, 빈 추천·반복 목록을 대조한다. REST-006·007의 analysisAvailable=true, 요약 totalQuestions=0, 반복 집계 0과 repeatRate=null을 확인한다. 04시 표본 검사에서 정상 빈 결과에 오탐이 없는지도 확인한다. 기존 상태와 결과를 직접 삭제하거나 같은 날짜에 Start를 재호출하지 않는다.
+활성 QA만으로 대상을 정하면 마지막 물리 삭제 후 이전 결과가 남을 수 있다. `results.targets()`는 Export의 활성 QA·유효 저장 이력 사용자와 기존 S3 결과 보유자를 합친다. 활성 QA가 없는 경우에도 `build_results.build(previous_users=...)`로 빈 결과를 만든다.
+
+테스트 계정은 22일 Export와 CSV 모두 QA 0건이었고 priorOwners와 roster에 포함돼 SAVED로 종료했다. 유효한 FB 이력도 4건 남아 있었다. S3 목록만으로 대상을 복원하는 상황은 로컬 Mock으로 검증했다.
+
+총 질문 4→0, 최근 질문 0, 기본 4개 도메인 유지, 반복 0건, 반복률·복습 점수 null, 우선순위 INSUFFICIENT_DATA, 취약 개념·추천·반복 목록은 모두 비었다. [REST-006·007 Postman 3건](analytics-api.md#12월-22일-자동-게시-결과-조회)에서 S3와 같은 analyzedAt 및 analysisAvailable=true를 확인했다.
 
 processedUserCount는 검증 성공, 신규 저장, 기존 최신본 유지의 합이다. 각각 validatedUserCount, publishedUserCount, currentUserCount로 나눠 본다. publishedUserCount는 저장 응답을 확인한 건수다. 응답 유실 후 동일 결과를 확인하면 CURRENT로 기록될 수 있다. 검증 배치가 종료되면 같은 날짜의 설정을 바꿔도 재게시되지 않는다. 상태 삭제로 우회하지 않는다.
 
 ## CloudWatch 및 SNS 운영 현황
+
+### 12월 22일 관측과 공용 그룹 경보
+
+- 03:00~13:28 KST에 Start 1/1, Check 317/317, Result 1/1로 총 319/319회 정상 REPORT를 확인했다. Check 중 배치 후속 확인 3회, 2분 복구 점검 314회로 대상 314개 구간 모두 호출 기록이 있었다. 확인된 분석 Lambda 오류와 Check Throttles는 0건이었다.
+- 04~13시 정시 검사 10회에 매회 10명씩 누적 100건을 확인했다(동일 사용자 반복 포함). missing, stale, invalid, unavailable, unverified가 모두 0이었다. 정상 0건 결과도 오탐이 없었다.
+- 13:30 KST 기준 경보 8개 중 7개 OK, scheduler-errors는 ALARM이었다. 00:00~13:28에 AWS/Scheduler의 ScheduleGroup=default에서 InvocationDroppedCount와 TargetErrorCount가 각각 28건이었다. 동일 실패가 두 지표에 잡힐 수 있어 합산하지 않는다.
+- 매시 19분·49분 및 13시 유실 시각이 인덱싱 republish·verify-vectors 예약과 일치해 담당자에게 확인을 요청했다. 공용 지표만으로 실패한 개별 예약이나 IAM 원인을 확정할 수 없다. 분석 배치 게시 실패는 없었다. 향후 분석 전용 그룹 분리를 검토한다. 그룹과 경보 설정은 유지했다.
+
+### 검증 범위와 이전 테스트 기록
+
+12월 21일 머지 전 Python 105건, 기존 Start·Result와 최종 Check 혼합 실행 106건 통과(중복 포함, 합산하지 않음). Java 518건 통과(분석 API 39건 포함), 외부 연동 8건 생략, Ruff 정적·포맷 검사 통과. 최신 dev 전체 재실행 수치와 구분한다. 실제 장애 주입은 수행하지 않았다. 아래 21일 정상 전환 메일과 22일 공용 그룹 ALARM 이력은 서로 다른 증빙이다.
 
 구조화 로그의 batchId, stage, status, startedAt/endedAt, exportMs, queryMs, scannedBytes, targetCount, processedUserCount, failedUserCount, errorCode, attempts, recoveryCount, duplicate, mode를 사용한다. 단계별로 값이 있을 때 기록하며 시간은 상태 확인 지연을 포함한다. 질문, 답변, 결과 본문, 토큰, 사용자 ID는 출력하지 않는다.
 
