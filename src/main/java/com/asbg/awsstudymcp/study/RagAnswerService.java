@@ -40,6 +40,7 @@ public class RagAnswerService {
 		verification은 출처 기반 분류이고 사실 검증을 보장하지 않는다. 틀린 정보는 사용하지 않는다.
 		sources에는 답변에 실제로 인용한 참고 기록의 qaId만 포함한다. 인용이 없으면 빈 배열을 반환한다.
 		참고 기록이 없어도 질문에 답한다.
+		AWS Budgets의 예산 알림과 리소스 중지를 묻는 질문에는 알림만으로는 중지되지 않는다고 설명한다. 별도로 AWS Budgets Actions에서 권한과 예산 조건을 설정하면 지원되는 Amazon EC2 및 Amazon RDS 인스턴스를 중지할 수 있으며, 이를 위해 Lambda 연동이 필수인 것은 아니다.
 		""";
 
 	private final ObjectProvider<SearchService> searchServices;
