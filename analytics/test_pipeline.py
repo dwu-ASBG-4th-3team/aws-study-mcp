@@ -29,7 +29,7 @@ from pipeline.core import (
 from pipeline.handlers import run
 from pipeline.query import DEST, SQL, history_columns
 from pipeline.recovery import EVENT, recover
-from pipeline.results import FIELDS, publish
+from pipeline.results import FIELDS, export_users, publish
 from pipeline.store import LOCK, Conflict, State, state_key
 from pipeline.validation import validate
 
@@ -60,6 +60,24 @@ def csv_bytes(rows, extra=()):
     writer.writeheader()
     writer.writerows(rows)
     return f.getvalue().encode("utf-8-sig")
+
+
+def web_answer(cancelled=False):
+    # Synthetic DynamoDB JSON from answerMarker, projected as in extract.sql.
+    session = "0" * 26
+    request = f"abcdef01-0000-4000-8000-{int(cancelled):012d}"
+    item = {
+        "PK": {"S": f"USER#{UID}"},
+        "SK": {"S": f"WEB_ANSWER#{session}#{request}"},
+        "cancelled": {"BOOL": cancelled},
+        "expiresAt": {"N": "1800000000"},
+    }
+    return {
+        "user_id": item["PK"]["S"][5:],
+        "sk": item["SK"]["S"],
+        "domain": "UNCLASSIFIED",
+        "is_active_qa": "false",
+    }
 
 
 def reconstructed():
@@ -953,6 +971,84 @@ class PipelineTest(unittest.TestCase):
         for delay in (60, 0, 0):
             with self.assertRaisesRegex(Failure, "010/list_results"):
                 self.call("RESULT", delay)
+        self.assertEqual(self.s3.obj()["status"], "FAILED")
+        self.assertEqual(self.s3.files[self.key][1], "prior")
+
+    def test_web_answer_only_is_not_history(self):
+        self.rows = [web_answer(), web_answer(True)]
+        self.processing()
+        out = self.call("RESULT", 60)
+        self.assertEqual(out["status"], "COMPLETED")
+        self.assertEqual(self.s3.obj()["exportItemCount"], 2)
+        self.assertEqual(self.s3.obj()["targetCount"], 0)
+        self.assertNotIn(self.key, self.s3.files)
+
+    def test_web_answer_does_not_change_published_metrics(self):
+        original = list(self.rows)
+        self.rows.extend([web_answer(), web_answer(True)])
+        self.rows.sort(key=lambda r: (r["user_id"], r["sk"]))
+        self.processing()
+        self.assertEqual(self.call("RESULT", 60)["publishedUserCount"], 3)
+        state = self.s3.obj()
+        expected = build(original, state["snapshotAt"], state["analyzedAt"])
+        for uid, doc in expected.items():
+            self.assertEqual(self.s3.obj(f"results/users/{uid}/latest.json"), doc)
+
+    def test_web_answer_after_last_qa_deleted(self):
+        self.rows = [web_answer(True)]
+        self.seed()
+        self.processing()
+        self.assertEqual(self.call("RESULT", 60)["publishedUserCount"], 1)
+        state = self.s3.obj()
+        self.assertEqual(
+            self.s3.obj(self.key),
+            dict(
+                EXPECTED[EMPTY],
+                userId=UID,
+                snapshotAt=state["snapshotAt"],
+                analyzedAt=state["analyzedAt"],
+            ),
+        )
+
+    def test_web_answer_count_mismatch(self):
+        for expected in (0, 2):
+            with (
+                self.subTest(expected=expected),
+                self.assertRaisesRegex(Failure, "008/export_count_mismatch"),
+            ):
+                export_users([web_answer()], expected, None)
+
+    def test_web_answer_rejects_bad_keys_and_active_flag(self):
+        row = web_answer()
+        key = row["sk"]
+        for sk in (
+            key[:-1],
+            key + "#extra",
+            key.replace("#0", "#8", 1),
+            key.replace("abcdef01", "notauuid"),
+            key.replace("0" * 26, ""),
+            key.replace("WEB_ANSWER", "OTHER"),
+            "WEB_ANSWER#bad",
+        ):
+            with (
+                self.subTest(sk=sk),
+                self.assertRaisesRegex(Failure, "009/invalid_export_row"),
+            ):
+                export_users([dict(row, sk=sk)], 1, None)
+        for rows in (
+            [dict(row, is_active_qa="true")],
+            [row, row],
+            [web_answer(True), row],
+        ):
+            with self.assertRaisesRegex(Failure, "009/invalid_export_row"):
+                export_users(rows, len(rows), None)
+
+    def test_invalid_web_answer_preserves_prior_result(self):
+        self.seed()
+        self.rows = [dict(web_answer(), sk="WEB_ANSWER#bad")]
+        self.processing()
+        with self.assertRaisesRegex(Failure, "009/invalid_export_row"):
+            self.call("RESULT", 60)
         self.assertEqual(self.s3.obj()["status"], "FAILED")
         self.assertEqual(self.s3.files[self.key][1], "prior")
 
