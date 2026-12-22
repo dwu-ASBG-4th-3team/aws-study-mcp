@@ -55,6 +55,77 @@ class RecordStudyServiceTest {
 	}
 
 	@Test
+	void consolidatesS3VersioningFollowUpAndKeepsIamSeparate() {
+		var benefits = message("first", List.of("s3-ref"));
+		benefits.setQuestion("S3 버전 관리의 장점은?");
+		benefits.setAnswer("이전 객체 버전을 보관합니다.");
+		var recovery = message("second", List.of("s3-ref"));
+		recovery.setQuestion("그럼 파일을 덮어썼다면 어떻게 되돌리나요?");
+		recovery.setAnswer("S3 버전 관리를 켜면 이전 객체 버전을 복원할 수 있습니다.");
+		var credentials = message("third", List.of("iam-ref"));
+		credentials.setQuestion("IAM 역할은 어떤 자격 증명을 받나요?");
+		credentials.setAnswer("임시 자격 증명을 받습니다.");
+		when(messages.findUnrecorded("user", "session")).thenReturn(
+				new MessageService.Unrecorded(null, List.of(benefits, recovery, credentials)));
+		when(generation.generate(contains("학습 목표당 하나"), anyString())).thenReturn("""
+			{"records":[
+			  {"question":"S3 버전 관리의 장점은?","answer":"이전 객체 버전을 보관합니다.",
+			   "domain":"CONCEPTS","tags":["s3","버전관리"],"primaryTag":"s3"},
+			  {"question":"그럼 파일을 덮어썼다면 어떻게 되돌리나요?",
+			   "answer":"S3 버전 관리를 켜면 이전 객체 버전을 복원할 수 있습니다.",
+			   "domain":"CONCEPTS","tags":["s3","복구"],"primaryTag":"복구"},
+			  {"question":"IAM 역할은 어떤 자격 증명을 받나요?","answer":"임시 자격 증명을 받습니다.",
+			   "domain":"SECURITY","tags":["iam","자격증명"],"primaryTag":"iam"}
+			]}
+			""");
+		var study = service((user, session, key, prepare) -> {
+			var batch = prepare.get();
+			assertEquals("third", batch.lastMessageId());
+			assertEquals(2, batch.records().size());
+			var s3 = batch.records().getFirst();
+			assertTrue(s3.question().contains("S3 버전 관리"));
+			assertTrue(s3.answer().contains(benefits.getAnswer()));
+			assertTrue(s3.answer().contains(recovery.getAnswer()));
+			assertEquals(Domain.TECH, s3.classification().domain());
+			assertEquals(List.of("s3", "버전관리", "복구"), s3.classification().tags());
+			assertEquals("버전관리", s3.classification().primaryTag());
+			assertEquals(2, s3.referenceCount());
+			var iam = batch.records().getLast();
+			assertEquals(Domain.SECURITY, iam.classification().domain());
+			assertEquals("iam", iam.classification().primaryTag());
+			return List.of("saved-s3", "saved-iam");
+		});
+
+		assertEquals(List.of("saved-s3", "saved-iam"), study.save("user", "session", "key"));
+	}
+
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void preservesSeparateRecoveryAndOverlongVersioningAnswers(boolean overlong) {
+		when(messages.findUnrecorded("user", "session")).thenReturn(
+				new MessageService.Unrecorded(null, List.of(message("first", List.of()))));
+		String question = overlong ? "S3 버전 관리로 어떻게 복구하나요?" : "EBS 스냅샷에서 어떻게 복구하나요?";
+		String answer = overlong ? "가".repeat(20_000) : "EBS 스냅샷에서 새 볼륨을 만듭니다. S3 버전 관리와는 다릅니다.";
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[
+			  {"question":"S3 버전 관리의 장점은?","answer":"이전 객체 버전 보존",
+			   "domain":"CONCEPTS","tags":["s3"],"primaryTag":"s3"},
+			  {"question":"%s","answer":"%s","domain":"TECH","tags":["storage"],"primaryTag":"storage"}
+			]}
+			""".formatted(question, answer));
+		var study = service((user, session, key, prepare) -> {
+			var records = prepare.get().records();
+			assertEquals(2, records.size());
+			assertEquals(Domain.TECH, records.getFirst().classification().domain());
+			assertEquals(question, records.getLast().question());
+			assertEquals(answer, records.getLast().answer());
+			return List.of("first", "second");
+		});
+
+		assertEquals(List.of("first", "second"), study.save("user", "session", "key"));
+	}
+
+	@Test
 	void skipsGenerationWhenNoMessagesAreAvailable() {
 		when(messages.findUnrecorded("user", "session"))
 				.thenReturn(new MessageService.Unrecorded("previous", List.of()));
