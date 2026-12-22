@@ -37,6 +37,7 @@ public class RecordStudyService {
 	private static final int MAX_ANSWER_LENGTH = 20_000;
 	private static final Pattern S3 = Pattern.compile("\\bs3\\b");
 	private static final Pattern VERSIONING = Pattern.compile("버전\\s*관리|versioning");
+	private static final Pattern FOLLOW_UP = Pattern.compile("^(그럼|그러면|그렇다면|아까|앞서|이 기능|그 기능|then\\b)");
 	private static final Pattern RECOVERY = Pattern.compile("덮어|복구|복원|overwrite|recover|restore");
 	private static final RagAnswerService.Classification S3_VERSIONING_CLASSIFICATION =
 			new RagAnswerService.Classification(Domain.TECH, List.of("s3", "버전관리", "복구"), "버전관리");
@@ -214,9 +215,11 @@ public class RecordStudyService {
 					generated.add(s3VersioningRecord(question, answer, referenceCount));
 				} else {
 					var previous = generated.get(versioningIndex);
-					String mergedAnswer = previous.answer();
-					if (!mergedAnswer.contains(answer)) {
-						mergedAnswer = StudyService.truncateContext(mergedAnswer + "\n\n" + answer, MAX_ANSWER_LENGTH);
+					String mergedAnswer = previous.answer().contains(answer) ? previous.answer()
+							: answer.contains(previous.answer()) ? answer : previous.answer() + "\n\n" + answer;
+					if (mergedAnswer.length() > MAX_ANSWER_LENGTH) {
+						generated.add(s3VersioningRecord(question, answer, referenceCount));
+						continue;
 					}
 					generated.set(versioningIndex, s3VersioningRecord(
 							"Amazon S3 버전 관리는 어떻게 동작하나요?", mergedAnswer, referenceCount));
@@ -234,7 +237,8 @@ public class RecordStudyService {
 		String query = question.toLowerCase(Locale.ROOT);
 		String response = answer.toLowerCase(Locale.ROOT);
 		boolean explicitVersioning = S3.matcher(query).find() && VERSIONING.matcher(query).find();
-		return explicitVersioning || (RECOVERY.matcher(query).find() && S3.matcher(response).find()
+		return explicitVersioning || (FOLLOW_UP.matcher(query).find() && RECOVERY.matcher(query).find()
+				&& S3.matcher(response).find()
 				&& VERSIONING.matcher(response).find());
 	}
 

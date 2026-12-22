@@ -99,6 +99,32 @@ class RecordStudyServiceTest {
 		assertEquals(List.of("saved-s3", "saved-iam"), study.save("user", "session", "key"));
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void preservesSeparateRecoveryAndOverlongVersioningAnswers(boolean overlong) {
+		when(messages.findUnrecorded("user", "session")).thenReturn(
+				new MessageService.Unrecorded(null, List.of(message("first", List.of()))));
+		String question = overlong ? "S3 버전 관리로 어떻게 복구하나요?" : "EBS 스냅샷에서 어떻게 복구하나요?";
+		String answer = overlong ? "가".repeat(20_000) : "EBS 스냅샷에서 새 볼륨을 만듭니다. S3 버전 관리와는 다릅니다.";
+		when(generation.generate(anyString(), anyString())).thenReturn("""
+			{"records":[
+			  {"question":"S3 버전 관리의 장점은?","answer":"이전 객체 버전 보존",
+			   "domain":"CONCEPTS","tags":["s3"],"primaryTag":"s3"},
+			  {"question":"%s","answer":"%s","domain":"TECH","tags":["storage"],"primaryTag":"storage"}
+			]}
+			""".formatted(question, answer));
+		var study = service((user, session, key, prepare) -> {
+			var records = prepare.get().records();
+			assertEquals(2, records.size());
+			assertEquals(Domain.TECH, records.getFirst().classification().domain());
+			assertEquals(question, records.getLast().question());
+			assertEquals(answer, records.getLast().answer());
+			return List.of("first", "second");
+		});
+
+		assertEquals(List.of("first", "second"), study.save("user", "session", "key"));
+	}
+
 	@Test
 	void skipsGenerationWhenNoMessagesAreAvailable() {
 		when(messages.findUnrecorded("user", "session"))
