@@ -34,7 +34,7 @@ Python 3.13 x86_64를 사용한다. A1 표준 라이브러리와 zoneinfo, datet
 
 |함수|배포물|CodeSha256|
 |---|---|---|
-|Start 및 Result 롤백용|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
+|Start 운영본 및 Result 구버전(마커 미지원)|`build/analytics/analytics-lambda.zip`|`/PKOQPb10lmIg/eOIloKvo15FPdEwYYqKaFVDaX7450=`|
 |Result (12월 22일 교체)|`build/analytics/web-answer-compatibility-20261222/analytics-lambda.zip`|`qIGOzK+vV2XXn1rs5H8jOkpQzOyhGDP8um7E5ESexVY=`|
 |Check 최초 감시 버전(롤백용)|`build/analytics/monitoring-20261221/analytics-lambda.zip`|`2msPDZzeDPWtRBPOMx3SBk2GXimCgIR+mjmYgEfTlnU=`|
 |Check 최종|`build/analytics/monitoring-final-20261221/analytics-lambda.zip`|`OVjMzD0U8ihQCdykmQI22IbC7DXeOWpkRsCBxZbddro=`|
@@ -256,7 +256,14 @@ Start의 Export 요청, S3 배치 상태 저장, 일회성 예약으로 연결�
 
 16:00:53 KST까지 Check 자연 호출 2회(15:58:26, 16:00:26) 모두 정상 REPORT를 확인했다. 16시 publication_audit에서 10명 전원을 검사했고 missing, stale, invalid, unavailable, unverified가 모두 0이었다. Result의 배포 후 실행 기록은 없었다.
 
-**다음 자연 배치** — 12월 23일 03시 이후 실제 마커 존재 여부, Export 건수와 CSV 행 수, invalid_export_row 발생 여부, 대상·게시·실패 수 및 정상 0건 유지 여부를 대조한다. 완료 후 정시 검사에서 누락·미갱신을 확인한다. 복구 Scheduler는 Check만 직접 호출하므로 Check의 정상 종료가 수정된 Result의 실행 증빙은 아니다. 마커가 없으면 실제 입력 호환성은 미검증으로 남긴다. 롤백은 상단의 Result 롤백용 ZIP을 Result에만 복원한다. 원본은 마커를 거부하므로 이미 마커가 포함된 배치의 복구 수단으로 사용할 수 없다.
+**다음 자연 배치** — 12월 23일 03시 이후 실제 마커 존재 여부, Export 건수와 CSV 행 수, invalid_export_row 발생 여부, 대상·게시·실패 수 및 정상 0건 유지 여부를 대조한다. 완료 후 정시 검사에서 누락·미갱신을 확인한다. 복구 Scheduler는 Check만 직접 호출하므로 Check의 정상 종료가 수정된 Result의 실행 증빙은 아니다. 마커가 없으면 실제 입력 호환성은 미검증으로 남긴다.
+
+**Result 배포 및 롤백 절차**
+
+1. 배치 상태 파일과 일회성 Scheduler를 확인한다. 진행 중인 배치가 종료되고 실행 중이거나 예약된 Result 호출이 없는 시점에 교체한다.
+2. 후속 예약은 함수 버전을 고정하지 않는다. 특히 `PROCESSING` 중 일부 사용자에게 게시한 뒤 구버전이 후속 호출을 받으면, 진행도를 확인하기 전에 CSV를 다시 검증하면서 마커를 거부해 `ANALYTICS_009 / invalid_export_row`로 배치가 `FAILED`가 될 수 있다.
+3. 긴급 복원에도 `WEB_ANSWER`를 지원하는 검증된 Result ZIP만 사용한다. 상단의 구버전은 이후 마커가 포함된 배치도 처리할 수 없다. 호환 버전이 없으면 구버전 복원을 보류한다.
+4. 부분 게시 후 `FAILED`로 종료되면 호환 버전을 재배포해도 Check가 해당 배치를 자동 재개하지 않는다. 이미 게시한 결과는 유지되며 나머지 사용자는 이전 결과가 남거나 결과가 없을 수 있다. 배치별 게시 기록과 S3 결과의 `snapshotAt`을 대조해 영향을 파악하고 다음 정상 배치에서 갱신 여부를 확인한다.
 
 ## 정기 publish 검증 (2026-12-20~22 KST)
 
