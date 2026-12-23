@@ -52,11 +52,11 @@
 | 항목 | 값 |
 | --- | --- |
 | 이름 | `clfqa-dev-indexing` |
-| 런타임 | Java 21 (arm64 또는 x86_64) |
+| 런타임 | Java 21 (dev는 x86_64) |
 | 핸들러 | `com.asbg.awsstudymcp.indexing.IndexingHandler::handleRequest` |
 | 메모리 | 512MB |
 | 제한시간 | 30초 (큐 가시성 제한시간 180초의 1/6) |
-| 실행 역할 | ②가 만드는 인덱싱 Lambda 역할 (아래 권한) |
+| 실행 역할 | `clfqa-dev-indexing-lambda-role` (아래 권한) |
 | VPC | 연결 안 함 (Gemini 호출에 NAT 불필요, ⑦ 확인 중) |
 
 **환경변수**
@@ -134,6 +134,7 @@ DLQ로 옮기는 것은 SQS 재드라이브 정책이 하므로 Lambda에 DLQ �
 | 핸들러 | `com.asbg.awsstudymcp.indexing.ReprocessHandler::handleRequest` |
 | 메모리 | 512MB |
 | 제한시간 | 5분 |
+| 실행 역할 | `clfqa-dev-indexing-reprocess-lambda-role` |
 | 트리거 | EventBridge Scheduler 2개: `rate(30 minutes)` 입력 `{"mode":"REPUBLISH"}`, `cron(0 4 * * ? *)`(KST 13시) 입력 `{"mode":"VERIFY_VECTORS"}` |
 
 **환경변수**
@@ -156,6 +157,6 @@ Gemini는 호출하지 않으므로 API Key가 필요 없습니다.
 | SQS | `SendMessage` | `clfqa-dev-indexing` |
 | CloudWatch Logs | `CreateLogGroup`, `CreateLogStream`, `PutLogEvents` | `/aws/lambda/clfqa-dev-indexing-reprocess` |
 
-Scheduler가 이 Lambda를 호출하려면 Scheduler 실행 역할에 `lambda:InvokeFunction`이 필요합니다(② 체크리스트 항목).
+Scheduler가 이 Lambda를 호출하려면 Scheduler 실행 역할(`clfqa-dev-indexing-scheduler-role`)에 `lambda:InvokeFunction`이 필요합니다. 실제 환경 검증 결과와 알람은 [search-verification.md](search-verification.md)에 정리했습니다.
 
 ⚠️ `Scan`은 데이터가 커지면 비용이 늘어납니다. 그때는 미완료 QA에만 값을 넣는 sparse GSI로 바꿉니다.
