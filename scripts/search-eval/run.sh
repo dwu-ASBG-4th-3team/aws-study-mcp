@@ -4,11 +4,12 @@
 #   TOKEN=<테스트 계정 Access Token> SUB=<테스트 계정 sub> bash run.sh
 #   bash run.sh summarize search-eval-result.json   # 저장된 결과만 다시 요약
 #
-# 1. eval-set.json의 QA를 MCP save_qa로 저장하고 인덱싱이 끝날 때까지 기다린다.
+# 1. eval-set.json의 QA를 서버의 저장 경로와 같게(DynamoDB 저장 + 인덱싱 큐에 UPSERT) 넣고 인덱싱을 기다린다.
+#    MCP는 커넥터 OAuth로 받은 토큰(audience = /mcp)만 받으므로 스크립트는 MCP를 쓰지 않는다.
 # 2. 바꾼 표현(query)으로 /api/search를 호출해 정답 QA의 순위를 잰다 (도메인 필터 없이 / 있게).
 # 3. 같은 검색어를 직접 임베딩해 S3 Vectors에서 유사도를 읽는다. 관계없는 검색어(negatives)의
 #    최고 유사도와 비교해 최소 유사도(SEARCH_MIN_SIMILARITY) 후보를 낸다. SKIP_SIM=1이면 건너뛴다.
-# 4. 끝나면(중간에 실패해도) 저장한 QA를 지운다. 지우지 못한 qaId는 LEFTOVER 파일에 남긴다.
+# 4. 끝나면(중간에 실패해도) 저장한 QA를 REST API로 지운다. 지우지 못한 qaId는 LEFTOVER 파일에 남긴다.
 #
 # Gemini 키는 Secrets Manager에서 읽어 메모리에만 두고 출력하지 않는다.
 set -euo pipefail
@@ -21,6 +22,8 @@ LEFTOVER=${LEFTOVER:-$PWD/search-eval-leftover.tsv}
 VECTOR_BUCKET=${VECTOR_BUCKET:-clf-qa-vectors-dev}
 VECTOR_INDEX=${VECTOR_INDEX:-qa-index-gemini-v1}
 SECRET_ID=${SECRET_ID:-clfqa/dev/gemini-api-key}
+TABLE=${TABLE:-clfqa-dev-qa}
+QUEUE=${QUEUE:-clfqa-dev-indexing}
 MODEL=${MODEL:-gemini-embedding-2}
 DIM=${DIM:-768}
 TOP_K=${TOP_K:-5}
@@ -89,30 +92,44 @@ fi
 
 WORK=$(mktemp -d)
 : > "$WORK/saved.tsv"
-: > "$WORK/unconfirmed.tsv"
 
 new_uuid() {
 	cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen
 }
 
-# MCP 도구를 호출해 결과 텍스트를 낸다. isError면 실패로 돌려준다.
-mcp() {
-	local resp
-	resp=$(curl -sS --max-time "$REQUEST_TIMEOUT" -X POST "$API/mcp" -H "Authorization: Bearer $TOKEN" \
-		-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-		-H 'MCP-Protocol-Version: 2025-06-18' \
-		-d "$(jq -nc --arg n "$1" --argjson a "$2" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$n,arguments:$a}}')" \
-		| sed 's/^data: //' | grep '^{') || return 1
-	jq -e '.result.isError != true' > /dev/null <<< "$resp" || return 1
-	jq -r '.result.content[0].text' <<< "$resp"
+ulid() {
+	python3 -I -c 'import os,time
+A="0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+n=(int(time.time()*1000)<<80)|int.from_bytes(os.urandom(10),"big")
+print("".join(A[(n>>(5*i))&31] for i in range(25,-1,-1)))'
 }
 
+# QaService.save와 같은 항목을 만든다 (source = EXTERNAL_AI, version 1, PENDING).
+put_qa() {
+	local qa=$1 item=$2 now
+	now=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+	aws dynamodb put-item --table-name "$TABLE" --condition-expression 'attribute_not_exists(PK)' \
+		--cli-read-timeout "$REQUEST_TIMEOUT" --item "$(jq -c --arg qa "$qa" --arg sub "$SUB" --arg now "$now" '{
+			PK: {S: "USER#\($sub)"}, SK: {S: "QA#\($qa)"}, qaId: {S: $qa}, userId: {S: $sub},
+			question: {S: .question}, answer: {S: .answer}, tags: {L: []}, domain: {S: .domain},
+			source: {S: "EXTERNAL_AI"}, verification: {S: "UNVERIFIED"}, referenceCount: {N: "0"},
+			embeddingStatus: {S: "PENDING"}, version: {N: "1"}, createdAt: {S: $now}, updatedAt: {S: $now},
+			GSI1PK: {S: "USER#\($sub)#DOM#\(.domain)"}, GSI1SK: {S: $now}}' <<< "$item")"
+}
+
+publish_upsert() {
+	aws sqs send-message --queue-url "$QUEUE_URL" --cli-read-timeout "$REQUEST_TIMEOUT" --output text --query MessageId \
+		--message-body "$(jq -nc --arg e "$(new_uuid)" --arg sub "$SUB" --arg qa "$1" --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" \
+			'{schemaVersion: 1, eventId: $e, op: "UPSERT", userId: $sub, qaId: $qa, requestedAt: $at}')" > /dev/null
+}
+
+# REST DELETE로 지운다 (서버가 DELETE 이벤트를 발행해 벡터도 지운다). 이미 없으면(QA_001) 지운 것으로 본다.
 delete_qa() {
-	local i
+	local i code
 	for i in 1 2 3; do
-		if mcp delete_qa "$(jq -nc --arg q "$1" '{qaId:$q}')" 2> /dev/null | jq -e '.deleted == true' > /dev/null 2>&1; then
-			return 0
-		fi
+		code=$(curl -sS --max-time "$REQUEST_TIMEOUT" -X DELETE "$API/api/qa/$1" -H "Authorization: Bearer $TOKEN" 2> /dev/null \
+			| jq -r 'if .result.deleted == true then "OK" else (.code // "ERR") end' 2> /dev/null || echo ERR)
+		[ "$code" = "OK" ] || [ "$code" = "QA_001" ] && return 0
 		sleep "$i"
 	done
 	return 1
@@ -131,13 +148,9 @@ cleanup() {
 		fi
 	done < "$WORK/saved.tsv"
 	echo "테스트 QA ${deleted}건 삭제" >&2
-	if [ "$failed" -gt 0 ] || [ -s "$WORK/unconfirmed.tsv" ]; then
-		{
-			cat "$WORK/failed.tsv"
-			# 저장 응답을 끝내 받지 못한 요청: 같은 키로 save_qa를 다시 보내면 qaId를 돌려받는다.
-			sed 's/^/unconfirmed\t/' "$WORK/unconfirmed.tsv"
-		} > "$LEFTOVER"
-		echo "⚠️ 삭제 실패 ${failed}건, 응답 미확인 저장 $(wc -l < "$WORK/unconfirmed.tsv" | tr -d ' ')건 → $LEFTOVER" >&2
+	if [ "$failed" -gt 0 ]; then
+		cp "$WORK/failed.tsv" "$LEFTOVER"
+		echo "⚠️ 삭제 실패 ${failed}건 → $LEFTOVER" >&2
 		echo "   테스트 계정을 지우기 전에 이 QA들을 정리하세요." >&2
 		rm -rf "$WORK"
 		exit 2
@@ -165,23 +178,15 @@ search_rank() {
 	awk -v t="${resp##*$'\n'}" 'BEGIN{printf "%d\n", t * 1000}'
 }
 
+QUEUE_URL=$(aws sqs get-queue-url --queue-name "$QUEUE" --query QueueUrl --output text)
 echo "1/4 QA $(jq '.items | length' "$SET")건 저장" >&2
 while read -r item; do
 	id=$(jq -r .id <<< "$item")
-	# 응답을 못 받아도 같은 키·같은 내용으로 다시 보내면 서버가 기존 저장 결과를 돌려준다.
-	args=$(jq -c --arg k "$(new_uuid)" '{question, answer, domain, idempotencyKey: $k}' <<< "$item")
-	qa=""
-	for attempt in 1 2 3; do
-		qa=$(mcp save_qa "$args" 2> /dev/null | jq -r '.qaId // empty' 2> /dev/null || true)
-		[ -n "$qa" ] && break
-		sleep "$attempt"
-	done
-	if [ -z "$qa" ]; then
-		printf '%s\t%s\n' "$id" "$args" >> "$WORK/unconfirmed.tsv"
-		echo "저장 실패: $id" >&2
-		exit 1
-	fi
+	qa=$(ulid)
+	# 저장 응답을 못 받아도 지울 수 있게 먼저 기록한다. 없는 QA는 삭제에서 QA_001로 끝난다.
 	printf '%s\t%s\n' "$id" "$qa" >> "$WORK/saved.tsv"
+	put_qa "$qa" "$item" || { echo "저장 실패: $id" >&2; exit 1; }
+	publish_upsert "$qa" || { echo "인덱싱 이벤트 발행 실패: $id" >&2; exit 1; }
 done < <(jq -c '.items[]' "$SET")
 
 echo "2/4 인덱싱 완료 대기 (최대 ${WAIT_SECONDS}초)" >&2
